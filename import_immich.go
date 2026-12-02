@@ -20,7 +20,10 @@ const (
 	immichImportPageItems = 256
 )
 
-var errImmichImportTooLarge = errors.New("immich import: source exceeds 64 MB")
+var (
+	errImmichImportTooLarge  = errors.New("immich import: source exceeds 64 MB")
+	errImmichDuplicateAssets = errors.New("immich import: album has more than one assets key")
+)
 
 type immichSource struct{ jsonPath string }
 
@@ -81,6 +84,7 @@ func inspectImmichAlbumNames(ctx context.Context, path string) ([]string, error)
 	}
 	defer func() { _ = f.Close() }()
 	decoder := json.NewDecoder(io.LimitReader(f, maxImmichImportBytes+1))
+	decoder.UseNumber()
 	start, err := decoder.Token()
 	if err == io.EOF {
 		return []string{}, nil
@@ -105,7 +109,7 @@ func inspectImmichAlbumNames(ctx context.Context, path string) ([]string, error)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		name, err := inspectImmichAlbum(decoder)
+		name, err := inspectImmichAlbum(ctx, decoder)
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +127,7 @@ func inspectImmichAlbumNames(ctx context.Context, path string) ([]string, error)
 	return names, nil
 }
 
-func inspectImmichAlbum(decoder *json.Decoder) (string, error) {
+func inspectImmichAlbum(ctx context.Context, decoder *json.Decoder) (string, error) {
 	start, err := decoder.Token()
 	if err != nil {
 		return "", err
@@ -135,14 +139,24 @@ func inspectImmichAlbum(decoder *json.Decoder) (string, error) {
 		return "", errors.New("immich import: album is not an object")
 	}
 	name := ""
+	seenAssets := false
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
 			return "", err
 		}
-		if immichKeyIs(key, "albumName") {
+		switch {
+		case immichKeyIs(key, "albumName"):
 			err = decoder.Decode(&name)
-		} else {
+		case immichKeyIs(key, "assets"):
+			// Validate the assets in the inspection pass, before a malformed
+			// export can leave durable pages from an earlier part of the input.
+			if seenAssets {
+				return "", errImmichDuplicateAssets
+			}
+			seenAssets = true
+			err = walkImmichAssets(ctx, decoder, nil)
+		default:
 			err = skipImmichJSONValue(decoder)
 		}
 		if err != nil {
@@ -165,6 +179,7 @@ func streamImmichAlbums(
 	}
 	defer func() { _ = f.Close() }()
 	decoder := json.NewDecoder(io.LimitReader(f, maxImmichImportBytes+1))
+	decoder.UseNumber()
 	start, err := decoder.Token()
 	if err == io.EOF {
 		return nil
@@ -225,10 +240,16 @@ func streamImmichAlbum(
 			// forward-only stream cannot honor; refuse rather than diverge
 			// from the compatibility reader.
 			if seenAssets {
-				return errors.New("immich import: album has more than one assets key")
+				return errImmichDuplicateAssets
 			}
 			seenAssets = true
-			err = streamImmichAssets(ctx, decoder, name, pager)
+			err = walkImmichAssets(ctx, decoder, func(asset immichAsset, position int) error {
+				item, ok := asset.foreignItem(name, position)
+				if !ok {
+					return nil
+				}
+				return pager.add(item)
+			})
 		} else {
 			err = skipImmichJSONValue(decoder)
 		}
@@ -240,11 +261,10 @@ func streamImmichAlbum(
 	return err
 }
 
-func streamImmichAssets(
+func walkImmichAssets(
 	ctx context.Context,
 	decoder *json.Decoder,
-	name string,
-	pager *immichPageEmitter,
+	visit func(immichAsset, int) error,
 ) error {
 	start, err := decoder.Token()
 	if err != nil {
@@ -256,8 +276,7 @@ func streamImmichAssets(
 	if start != json.Delim('[') {
 		return errors.New("immich import: assets is not an array")
 	}
-	position := 0
-	for decoder.More() {
+	for position := 0; decoder.More(); position++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -265,13 +284,10 @@ func streamImmichAssets(
 		if err := decoder.Decode(&asset); err != nil {
 			return err
 		}
-		item, ok := asset.foreignItem(name, position)
-		position++
-		if !ok {
-			continue
-		}
-		if err := pager.add(item); err != nil {
-			return err
+		if visit != nil {
+			if err := visit(asset, position); err != nil {
+				return err
+			}
 		}
 	}
 	_, err = decoder.Token()

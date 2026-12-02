@@ -23,6 +23,34 @@ func buildJPEG(tiff []byte) []byte {
 	return b.Bytes()
 }
 
+func BenchmarkReadJPEGWithColorProfile(b *testing.B) {
+	const profileSize = 48 << 10
+	const segmentLength = profileSize + 2
+	exifJPEG := buildJPEG(buildTIFFWithSubIFDs(nil, nil, nil))
+	image := []byte{0xFF, 0xD8, 0xFF, 0xE2, segmentLength >> 8, segmentLength & 0xFF}
+	image = append(image, make([]byte, profileSize)...)
+	image = append(image, exifJPEG[2:]...)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Read(bytes.NewReader(image)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestReadJPEGSkipsNonExifMarker(t *testing.T) {
+	exifJPEG := buildJPEG(buildTIFFWithSubIFDs([]tiffEntry{
+		{tag: tagOrientation, typ: typeShort, count: 1, value: pad4(u16(6))},
+	}, nil, nil))
+	// A separate APP2 segment precedes the APP1 holding EXIF.
+	image := []byte{0xFF, 0xD8, 0xFF, 0xE2, 0, 6, 'I', 'C', 'C', 0}
+	image = append(image, exifJPEG[2:]...)
+	md, err := Read(bytes.NewReader(image))
+	if err != nil || md.Orientation != 6 {
+		t.Fatalf("Read orientation = %d, %v; want 6", md.Orientation, err)
+	}
+}
+
 // tiffEntry is one IFD entry. Exactly one of value (a 4-byte inline field) or
 // extEnd (out-of-line data the builder places and points at) is set, except for
 // sub-IFD pointer entries whose offset the builder fills via subIFD.
@@ -281,6 +309,36 @@ func TestReadEXIFGPSDateTimeCorrectsCaptureOffset(t *testing.T) {
 	}
 }
 
+func TestReadEXIFIgnoresGPSValuesWithZeroDenominator(t *testing.T) {
+	invalidRationals := func(first, minute, second uint32) []byte {
+		values := rational3(first, minute, second)
+		binary.LittleEndian.PutUint32(values[4:8], 0)
+		return values
+	}
+	exifEntries := []tiffEntry{
+		{tag: tagDateTimeOriginal, typ: typeASCII, count: 20, extEnd: ascii("2021:07:14 09:30:15")},
+	}
+	gpsEntries := []tiffEntry{
+		{tag: gpsTagLatitudeRef, typ: typeASCII, count: 2, value: pad4(ascii("N"))},
+		{tag: gpsTagLatitude, typ: typeRational, count: 3, extEnd: invalidRationals(48, 51, 24)},
+		{tag: gpsTagLongitudeRef, typ: typeASCII, count: 2, value: pad4(ascii("E"))},
+		{tag: gpsTagLongitude, typ: typeRational, count: 3, extEnd: rational3(2, 21, 3)},
+		{tag: gpsTagTimeStamp, typ: typeRational, count: 3, extEnd: invalidRationals(13, 30, 15)},
+		{tag: gpsTagDateStamp, typ: typeASCII, count: 11, extEnd: ascii("2021:07:14")},
+	}
+	md, err := Read(bytes.NewReader(buildJPEG(buildTIFFWithSubIFDs(nil, exifEntries, gpsEntries))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.HasGPS {
+		t.Errorf("invalid GPS latitude accepted: %v", md.Latitude)
+	}
+	want := time.Date(2021, 7, 14, 9, 30, 15, 0, time.UTC)
+	if md.HasCaptureOffset || !md.CaptureTime.Equal(want) {
+		t.Errorf("invalid GPS clock shifted capture time to %v, want %v", md.CaptureTime, want)
+	}
+}
+
 func TestReadEXIFOffsetTimeOriginalNormalizesToUTC(t *testing.T) {
 	// DateTimeOriginal is local wall-clock; OffsetTimeOriginal "+02:00" means the
 	// true instant is 07:30:15 UTC, and CaptureTime must carry the +02:00 zone
@@ -406,14 +464,6 @@ func TestParseExifTruncatedDoesNotPanic(t *testing.T) {
 		{0x00},
 	} {
 		_ = parseExif(tiff) // must not panic
-	}
-}
-
-func TestRationalAtOutOfRange(t *testing.T) {
-	for _, off := range []int{-1, 0, 1, 8} {
-		if got := rationalAt([]byte{1, 2, 3}, binary.LittleEndian, off); got != 0 {
-			t.Fatalf("rationalAt offset %d = %v, want 0", off, got)
-		}
 	}
 }
 
@@ -553,10 +603,10 @@ func TestGPSValueOffsetPastBuffer(t *testing.T) {
 			t.Errorf("gpsTimeStamp(off=%d) ok = true, want false", off)
 		}
 	}
-	// The last in-range offset (len-24) still reads: a zeroed triple's
-	// zero-denominator rationals fold to 0 degrees, ok=true.
-	if _, ok := gpsDMS(tiff, bo, typeRational, 3, u32(8)); !ok {
-		t.Error("gpsDMS(off=8) ok = false, want true at the last in-range offset")
+	// A valid zero coordinate still reads at the last in-range offset.
+	copy(tiff[8:], rational3(0, 0, 0))
+	if value, ok := gpsDMS(tiff, bo, typeRational, 3, u32(8)); !ok || value != 0 {
+		t.Errorf("gpsDMS(off=8) = (%v, %t), want (0, true)", value, ok)
 	}
 }
 
