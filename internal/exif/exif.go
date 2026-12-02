@@ -97,7 +97,13 @@ func ReadFileContext(ctx context.Context, path string) (Metadata, error) {
 		return Metadata{}, err
 	}
 	defer func() { _ = f.Close() }()
-	return ReadContext(ctx, f)
+	metadata, err := ReadContext(ctx, f)
+	if errors.Is(err, errMarkerScanLimit) {
+		// The scan stayed within its budget, but found no usable EXIF.
+		// Allow the file-based caller to fall back to its modification time.
+		return Metadata{}, ctx.Err()
+	}
+	return metadata, err
 }
 
 // Read reads EXIF metadata from an open reader positioned at the start of an
