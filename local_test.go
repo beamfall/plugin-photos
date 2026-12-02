@@ -289,18 +289,21 @@ func TestExtractLocalWithEXIFDoesNotFlagMtime(t *testing.T) {
 }
 
 func TestExtractLocalCorruptEXIFDegradesToMtime(t *testing.T) {
-	// Corrupt metadata is "no EXIF", never an error: a JPEG whose APP1 declares
-	// more body bytes than the file holds, and one whose well-formed Exif
-	// segment wraps a garbage TIFF payload, both degrade to the flagged mtime
-	// fallback instead of failing the extraction.
+	// Corrupt metadata or a marker scan limit falls back to the flagged mtime.
 	truncated := append([]byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x70}, []byte("Exif\x00\x00")...)
 	garbageTIFF := append([]byte{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x10}, []byte("Exif\x00\x00")...)
 	garbageTIFF = append(garbageTIFF, 'X', 'X', 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF)
 	garbageTIFF = append(garbageTIFF, 0xFF, 0xD9)
+	manyMarkers := []byte{0xFF, 0xD8}
+	for range 4097 { // exceed the JPEG marker limit with valid-sized APP0 segments
+		manyMarkers = append(manyMarkers, 0xFF, 0xE0, 0x00, 0x02)
+	}
+	manyMarkers = append(manyMarkers, 0xFF, 0xD9)
 	dir := t.TempDir()
 	for name, data := range map[string][]byte{
 		"truncated-app1.jpg": truncated,
 		"garbage-tiff.jpg":   garbageTIFF,
+		"many-markers.jpg":   manyMarkers,
 	} {
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, data, 0o600); err != nil {
