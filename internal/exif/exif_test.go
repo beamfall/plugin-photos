@@ -633,3 +633,27 @@ func TestReadContextBoundsAndCancelsMarkerScan(t *testing.T) {
 		t.Fatalf("canceled scan error = %v, want context.Canceled", err)
 	}
 }
+
+// Orientation is 1-8; anything else is absent rather than passed to clients.
+func TestReadEXIFOrientationOutOfRangeIsAbsent(t *testing.T) {
+	for _, v := range []uint16{0, 9, 255, 0xFFFF} {
+		tiff := buildTIFFWithSubIFDs([]tiffEntry{
+			{tag: tagOrientation, typ: typeShort, count: 1, value: u16padded(v)},
+		}, nil, nil)
+		md, err := Read(bytes.NewReader(buildJPEG(tiff)))
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		if md.Orientation != 0 {
+			t.Errorf("orientation %d read as %d, want 0 (absent)", v, md.Orientation)
+		}
+	}
+	for v := uint16(1); v <= 8; v++ {
+		tiff := buildTIFFWithSubIFDs([]tiffEntry{
+			{tag: tagOrientation, typ: typeShort, count: 1, value: u16padded(v)},
+		}, nil, nil)
+		if md, _ := Read(bytes.NewReader(buildJPEG(tiff))); md.Orientation != int(v) {
+			t.Errorf("orientation %d read as %d", v, md.Orientation)
+		}
+	}
+}

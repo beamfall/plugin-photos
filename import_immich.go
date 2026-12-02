@@ -140,7 +140,7 @@ func inspectImmichAlbum(decoder *json.Decoder) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if key == "albumName" {
+		if immichKeyIs(key, "albumName") {
 			err = decoder.Decode(&name)
 		} else {
 			err = skipImmichJSONValue(decoder)
@@ -214,12 +214,20 @@ func streamImmichAlbum(
 	if start != json.Delim('{') {
 		return errors.New("immich import: album is not an object")
 	}
+	seenAssets := false
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
 			return err
 		}
-		if key == "assets" {
+		if immichKeyIs(key, "assets") {
+			// encoding/json keeps only the last of repeated keys, which a
+			// forward-only stream cannot honor; refuse rather than diverge
+			// from the compatibility reader.
+			if seenAssets {
+				return errors.New("immich import: album has more than one assets key")
+			}
+			seenAssets = true
 			err = streamImmichAssets(ctx, decoder, name, pager)
 		} else {
 			err = skipImmichJSONValue(decoder)
@@ -268,6 +276,13 @@ func streamImmichAssets(
 	}
 	_, err = decoder.Token()
 	return err
+}
+
+// immichKeyIs reports whether an object key token names field, ignoring case
+// the way encoding/json does when ParseImmichJSON decodes the same document.
+func immichKeyIs(key json.Token, field string) bool {
+	name, ok := key.(string)
+	return ok && strings.EqualFold(name, field)
 }
 
 func openImmichImport(path string) (*os.File, error) {

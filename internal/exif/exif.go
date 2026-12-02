@@ -335,7 +335,9 @@ func readIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) (exifIF
 		case tagModel:
 			md.CameraModel = asciiValue(tiff, bo, typ, comps, valueField)
 		case tagOrientation:
-			if v, ok := shortValue(bo, typ, valueField); ok {
+			// Orientation is 1-8; any other value is garbage a client would
+			// not know how to rotate by, so it reads as absent.
+			if v, ok := shortValue(bo, typ, valueField); ok && v >= 1 && v <= 8 {
 				md.Orientation = int(v)
 			}
 		case tagPixelXDimension:
