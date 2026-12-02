@@ -208,12 +208,18 @@ func jpegExifSegmentContext(ctx context.Context, r io.Reader) ([]byte, error) {
 		if bodyLen > maxJPEGMetadataBytes-bytesScanned {
 			return nil, errMarkerScanLimit
 		}
+		bytesScanned += bodyLen
+		if marker != 0xE1 {
+			if _, err := io.CopyN(io.Discard, r, int64(bodyLen)); err != nil {
+				return nil, errNoExif
+			}
+			continue
+		}
 		body := make([]byte, bodyLen)
 		if _, err := io.ReadFull(r, body); err != nil {
 			return nil, errNoExif
 		}
-		bytesScanned += bodyLen
-		if marker == 0xE1 && len(body) >= 6 &&
+		if len(body) >= 6 &&
 			body[0] == 'E' && body[1] == 'x' && body[2] == 'i' && body[3] == 'f' &&
 			body[4] == 0x00 && body[5] == 0x00 {
 			return body[6:], nil
@@ -478,48 +484,41 @@ func readGPSIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) {
 // it to decimal degrees. The value never fits the inline 4-byte field (three
 // rationals = 24 bytes), so it always lives at the offset the field holds.
 func gpsDMS(tiff []byte, bo binary.ByteOrder, typ uint16, comps int, valueField []byte) (float64, bool) {
-	if typ != typeRational || comps != 3 {
+	values, ok := gpsRationals(tiff, bo, typ, comps, valueField)
+	if !ok {
 		return 0, false
 	}
-	off := int(bo.Uint32(valueField))
-	// Subtraction form avoids off+24 int overflow on 32-bit (see readIFD).
-	if off < 0 || off > len(tiff)-24 {
-		return 0, false
-	}
-	deg := rationalAt(tiff, bo, off)
-	min := rationalAt(tiff, bo, off+8)
-	sec := rationalAt(tiff, bo, off+16)
-	return deg + min/60 + sec/3600, true
+	return values[0] + values[1]/60 + values[2]/3600, true
 }
 
 func gpsTimeStamp(tiff []byte, bo binary.ByteOrder, typ uint16, comps int, valueField []byte) (hour, min, sec int, ok bool) {
-	if typ != typeRational || comps != 3 {
+	values, ok := gpsRationals(tiff, bo, typ, comps, valueField)
+	if !ok || values[0] >= 24 || values[1] >= 60 || values[2] >= 60 {
 		return 0, 0, 0, false
+	}
+	return int(values[0]), int(values[1]), int(values[2]), true
+}
+
+func gpsRationals(tiff []byte, bo binary.ByteOrder, typ uint16, comps int, valueField []byte) ([3]float64, bool) {
+	var values [3]float64
+	if typ != typeRational || comps != 3 {
+		return values, false
 	}
 	off := int(bo.Uint32(valueField))
 	// Subtraction form avoids off+24 int overflow on 32-bit (see readIFD).
 	if off < 0 || off > len(tiff)-24 {
-		return 0, 0, 0, false
+		return values, false
 	}
-	hour = int(rationalAt(tiff, bo, off))
-	min = int(rationalAt(tiff, bo, off+8))
-	sec = int(rationalAt(tiff, bo, off+16))
-	if hour > 23 || min > 59 || sec > 59 {
-		return 0, 0, 0, false
+	for i := range values {
+		start := off + i*8
+		num := bo.Uint32(tiff[start : start+4])
+		den := bo.Uint32(tiff[start+4 : start+8])
+		if den == 0 {
+			return values, false
+		}
+		values[i] = float64(num) / float64(den)
 	}
-	return hour, min, sec, true
-}
-
-func rationalAt(tiff []byte, bo binary.ByteOrder, off int) float64 {
-	if off < 0 || off > len(tiff) || len(tiff)-off < 8 {
-		return 0
-	}
-	num := bo.Uint32(tiff[off : off+4])
-	den := bo.Uint32(tiff[off+4 : off+8])
-	if den == 0 {
-		return 0
-	}
-	return float64(num) / float64(den)
+	return values, true
 }
 
 // asciiValue reads an ASCII tag value. Short strings live inline in the 4-byte

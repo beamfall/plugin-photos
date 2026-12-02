@@ -258,6 +258,44 @@ func TestImmichStreamHandlesEmptyUnknownAndMalformedShapes(t *testing.T) {
 	}
 }
 
+func TestImmichStreamIgnoresLargeUnknownNumbers(t *testing.T) {
+	input := `[{"albumName":"Album","ignored":{"score":1e400},"assets":[{"id":"first"}]}]`
+	path := t.TempDir() + "/albums.json"
+	if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := ParseImmichJSON(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := collectImmichStream(NewImmichSource(path))
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("stream returned %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestImmichStreamRefusesMalformedSourceBeforeEmittingPages(t *testing.T) {
+	validPage := strings.Repeat(`{"id":"asset"},`, immichImportPageItems)
+	for _, test := range []struct {
+		name, suffix string
+	}{
+		{"repeated assets key", `{"id":"last"}],"ASSETS":[]}`},
+		{"invalid asset", `{"id":true}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := t.TempDir() + "/albums.json"
+			input := `[{"albumName":"Album","assets":[` + validPage + test.suffix + "]"
+			if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			items, err := collectImmichStream(NewImmichSource(path))
+			if err == nil || len(items) != 0 {
+				t.Fatalf("stream returned %d rows, %v; want error before emitting rows", len(items), err)
+			}
+		})
+	}
+}
+
 func TestImmichStreamRejectsUnavailableOversizedAndCanceledSources(t *testing.T) {
 	if _, err := collectImmichStream(NewImmichSource(t.TempDir() + "/missing.json")); err == nil {
 		t.Fatal("missing source returned nil error")
