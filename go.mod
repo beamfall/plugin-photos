@@ -4,4 +4,4 @@ go 1.27.3
 
 require github.com/beamfall/plugin-sdk v0.4.7
 
-require golang.org/x/text v0.40.0 // indirect
+require golang.org/x/text v0.44.0 // indirect
