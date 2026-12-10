@@ -16,6 +16,8 @@ run_gate() {
 
   echo "== test-depth contract + per-package coverage =="
   python3 .github/workflows/test_depth_gate.py check
+  echo "== workflow least-authority policy (CORE-0502) =="
+  python3 -I .github/workflows/workflow_policy.py
 
   echo "== golangci-lint =="
   golangci-lint run ./...
