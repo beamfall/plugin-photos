@@ -32,6 +32,22 @@ func Bundle() sdk.Bundle {
 		SDKFloor:    "0.7.1",
 		SDKCeiling:  "0.7.1",
 		DisplayName: sdk.LocaleString{"en": "Photos", "fr": "Photos"},
+		LibraryTypes: []sdk.LibraryTypeSpec{
+			{
+				ID:          "photos",
+				DisplayName: sdk.LocaleString{"en": "Photos", "fr": "Photos"},
+				Description: sdk.LocaleString{
+					"en": "Pictures and home videos, by date and place.",
+					"fr": "Photos et vidéos personnelles, par date et lieu.",
+				},
+				Icon:  "image",
+				Group: sdk.LibraryGroupLocal,
+				Setup: sdk.LibrarySetupSpec{
+					Kind:    sdk.LibrarySetupFolder,
+					Folders: sdk.LibraryFolderRange{Min: 1},
+				},
+			},
+		},
 		// A Photo is Media — display label only, never a schema identifier.
 		MediaLabel:   sdk.LocaleString{"en": "Photo", "fr": "Photo"},
 		MediaClasses: []string{"image", "video"},

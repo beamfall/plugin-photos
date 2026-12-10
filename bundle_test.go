@@ -36,6 +36,31 @@ func TestBundleCompatibleWithPinnedSDK(t *testing.T) {
 	}
 }
 
+// TestBundleLibraryTypes validates the ADR-0248 library type declaration.
+func TestBundleLibraryTypes(t *testing.T) {
+	b := Bundle()
+	if err := sdk.ValidateBundle(b); err != nil {
+		t.Fatalf("sdk.ValidateBundle: %v", err)
+	}
+	spec, ok := sdk.LibraryTypeByID(b, "photos")
+	if !ok {
+		t.Fatal(`sdk.LibraryTypeByID(b, "photos") = _, false; want true`)
+	}
+	if spec.Icon != "image" {
+		t.Errorf("Icon = %q, want %q", spec.Icon, "image")
+	}
+	if spec.Group != sdk.LibraryGroupLocal {
+		t.Errorf("Group = %q, want %q", spec.Group, sdk.LibraryGroupLocal)
+	}
+	if spec.Setup.Kind != sdk.LibrarySetupFolder {
+		t.Errorf("Setup.Kind = %q, want %q", spec.Setup.Kind, sdk.LibrarySetupFolder)
+	}
+	wantFolders := sdk.LibraryFolderRange{Min: 1, Max: 0}
+	if spec.Setup.Folders != wantFolders {
+		t.Errorf("Setup.Folders = %+v, want %+v", spec.Setup.Folders, wantFolders)
+	}
+}
+
 // fixtureClassFor mirrors Core's scan classification of a file in a library:
 // image extensions are image, any other media file is video.
 func fixtureClassFor(path string) string {
