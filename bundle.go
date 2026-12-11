@@ -93,6 +93,9 @@ func Bundle() sdk.Bundle {
 				Label: sdk.LocaleString{"en": "Caption", "fr": "Légende"}},
 			{Name: "keywords", Type: "text", Searchable: true,
 				Label: sdk.LocaleString{"en": "Keywords", "fr": "Mots-clés"}},
+			// xmp:Rating 1–5 as text: implied local fields are stored as text.
+			{Name: "rating", Type: "text", Filterable: true,
+				Label: sdk.LocaleString{"en": "Rating", "fr": "Note"}},
 		},
 		EntityKinds: []sdk.EntityKind{
 			{

@@ -38,12 +38,13 @@ type LocalMetadata struct {
 
 // Capture-time sources, in precedence order (see resolveCaptureTime).
 const (
-	CaptureSourceSidecar  = "xmp-sidecar"
-	CaptureSourceEXIF     = "exif"
-	CaptureSourceXMP      = "xmp"
-	CaptureSourceIPTC     = "iptc"
-	CaptureSourceFilename = "filename"
-	CaptureSourceMtime    = "mtime"
+	CaptureSourceSidecar   = "xmp-sidecar"
+	CaptureSourceEXIF      = "exif"
+	CaptureSourceQuickTime = "quicktime"
+	CaptureSourceXMP       = "xmp"
+	CaptureSourceIPTC      = "iptc"
+	CaptureSourceFilename  = "filename"
+	CaptureSourceMtime     = "mtime"
 )
 
 type LocalEntity struct {
@@ -77,8 +78,8 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 	if err := ctx.Err(); err != nil {
 		return LocalMetadata{}, err
 	}
-	// A camera-roll clip carries no EXIF this reader decodes, so it keeps the
-	// file-mtime capture date and its folder album.
+	// A camera-roll clip carries no EXIF this reader decodes; readCuration
+	// reads its QuickTime creation time instead.
 	var md exif.Metadata
 	if class == videoMediaClass {
 		if _, err := os.Stat(path); err != nil {
@@ -125,7 +126,7 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 // resolveCaptureTime returns the timestamp used for chronological sorting and
 // its source, taking the first source that has one: the XMP sidecar (user
 // curation from a DAM outranks what the camera embedded), EXIF
-// DateTimeOriginal, embedded XMP, IPTC, a camera filename pattern, and last
+// DateTimeOriginal (or a video's QuickTime creation time), embedded XMP, IPTC, a camera filename pattern, and last
 // the file's modification time as a flagged fallback so a photo with no
 // recorded date is still browsable rather than dropped. A stat failure leaves
 // the time zero and the source empty — the caller simply omits capture_date.
@@ -136,6 +137,7 @@ func resolveCaptureTime(exifCapture time.Time, cur curation, path string) (time.
 	}{
 		{cur.sidecar.CaptureTime, CaptureSourceSidecar},
 		{exifCapture, CaptureSourceEXIF},
+		{cur.quickTime, CaptureSourceQuickTime},
 		{cur.xmp.CaptureTime, CaptureSourceXMP},
 		{cur.iptc.CaptureTime, CaptureSourceIPTC},
 	} {

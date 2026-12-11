@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/beamfall/plugin-photos/internal/exif"
 	"github.com/beamfall/plugin-photos/internal/iptc"
+	"github.com/beamfall/plugin-photos/internal/quicktime"
 	"github.com/beamfall/plugin-photos/internal/xmp"
 )
 
@@ -22,6 +24,8 @@ import (
 type curation struct {
 	sidecar, xmp xmp.Metadata
 	iptc         iptc.Metadata
+	// quickTime is a video's moov/mvhd creation time.
+	quickTime time.Time
 }
 
 // readCuration reads the sidecar for any class and the embedded segments for
@@ -31,6 +35,11 @@ func readCuration(ctx context.Context, class, path string) (curation, error) {
 	var cur curation
 	cur.sidecar = readSidecar(path)
 	if class != imageMediaClass {
+		created, err := quicktime.CreationTimeFile(ctx, path)
+		if err != nil {
+			return curation{}, fmt.Errorf("photos: read quicktime creation time: %w", err)
+		}
+		cur.quickTime = created
 		return cur, nil
 	}
 	embedded, err := exif.ReadEmbeddedFileContext(ctx, path)
@@ -84,8 +93,8 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
-// addImpliedFields emits caption and keywords, each whole from the first
-// source that has it: sidecar, embedded XMP, then IPTC.
+// addImpliedFields emits caption, keywords and rating, each whole from the
+// first source that has it: sidecar, embedded XMP, then IPTC (no rating).
 func (c curation) addImpliedFields(implied map[string]string) {
 	for _, caption := range []string{c.sidecar.Caption, c.xmp.Caption, c.iptc.Caption} {
 		if caption != "" {
@@ -96,6 +105,12 @@ func (c curation) addImpliedFields(implied map[string]string) {
 	for _, keywords := range [][]string{c.sidecar.Keywords, c.xmp.Keywords, c.iptc.Keywords} {
 		if len(keywords) > 0 {
 			implied["media.keywords"] = strings.Join(keywords, ", ")
+			break
+		}
+	}
+	for _, rating := range []int{c.sidecar.Rating, c.xmp.Rating} {
+		if rating > 0 {
+			implied["media.rating"] = strconv.Itoa(rating)
 			break
 		}
 	}

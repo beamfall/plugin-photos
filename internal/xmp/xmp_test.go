@@ -59,3 +59,16 @@ func TestParseRejectsGarbageAndOversize(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRating(t *testing.T) {
+	for raw, want := range map[string]int{"5": 5, "1": 1, "3.0": 3, "0": 0, "-1": 0, "9": 0, "x": 0} {
+		data := []byte(`<d xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="` + raw + `"/>`)
+		if got := Parse(data).Rating; got != want {
+			t.Errorf("Rating %q = %d, want %d", raw, got, want)
+		}
+	}
+	data := []byte(`<d xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:Rating>4</xmp:Rating></d>`)
+	if got := Parse(data).Rating; got != 4 {
+		t.Errorf("element Rating = %d, want 4", got)
+	}
+}

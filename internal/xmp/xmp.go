@@ -9,6 +9,8 @@ package xmp
 import (
 	"bytes"
 	"encoding/xml"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,6 +29,9 @@ type Metadata struct {
 	Caption string
 	// Keywords is dc:subject, trimmed and de-duplicated in order.
 	Keywords []string
+	// Rating is xmp:Rating from 1 to 5; 0 when absent, unrated (0) or
+	// rejected (-1).
+	Rating int
 }
 
 const (
@@ -48,10 +53,11 @@ var dateProperties = []xml.Name{
 var (
 	propDescription = xml.Name{Space: nsDC, Local: "description"}
 	propSubject     = xml.Name{Space: nsDC, Local: "subject"}
+	propRating      = xml.Name{Space: nsXMP, Local: "Rating"}
 )
 
 func tracked(name xml.Name) bool {
-	if name == propDescription || name == propSubject {
+	if name == propDescription || name == propSubject || name == propRating {
 		return true
 	}
 	for _, d := range dateProperties {
@@ -85,6 +91,9 @@ func Parse(data []byte) Metadata {
 	}
 	md.Caption = pickCaption(values[propDescription])
 	md.Keywords = keywords(values[propSubject])
+	if items := values[propRating]; len(items) > 0 {
+		md.Rating = rating(items[0].text)
+	}
 	return md
 }
 
@@ -176,6 +185,15 @@ func keywords(items []item) []string {
 		}
 	}
 	return out
+}
+
+// rating reads an xmp:Rating, which writers emit as an integer or a real.
+func rating(raw string) int {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || f < 1 || f > 5 {
+		return 0
+	}
+	return int(math.Round(f))
 }
 
 // dateLayouts are the ISO 8601 subsets XMP dates use, zoned first.

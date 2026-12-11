@@ -116,6 +116,9 @@ func TestSidecarCurationLandsAndOverridesEXIFDate(t *testing.T) {
 	if k := got.ImpliedMediaFields["media.keywords"]; k != "fireworks, lake, summer" {
 		t.Errorf("media.keywords = %q", k)
 	}
+	if r := got.ImpliedMediaFields["media.rating"]; r != "5" {
+		t.Errorf("media.rating = %q, want 5", r)
+	}
 	if got.Fields["camera_make"] == nil {
 		t.Error("EXIF camera fields lost when a sidecar is present")
 	}
@@ -182,7 +185,7 @@ func TestNoCurationFallsBackToMtimeSource(t *testing.T) {
 	}
 	got := extractAt(t, imageMediaClass, path)
 	assertCapture(t, got, mtime, CaptureSourceMtime)
-	for _, key := range []string{"media.caption", "media.keywords"} {
+	for _, key := range []string{"media.caption", "media.keywords", "media.rating"} {
 		if _, ok := got.ImpliedMediaFields[key]; ok {
 			t.Errorf("%s emitted with no curation source", key)
 		}
@@ -199,4 +202,36 @@ func TestUnusableSidecarIsIgnored(t *testing.T) {
 	if _, ok := got.ImpliedMediaFields["media.keywords"]; ok {
 		t.Error("oversize sidecar was read")
 	}
+}
+
+func quickTimeMovie(created time.Time) []byte {
+	mvhd := []byte{0, 0, 0, 1, 'm', 'v', 'h', 'd', 0, 0, 0, 0}
+	mvhd = binary.BigEndian.AppendUint32(mvhd, uint32(created.Unix()+2082844800))
+	mvhd = append(mvhd, make([]byte, 16)...)
+	binary.BigEndian.PutUint32(mvhd, uint32(len(mvhd)))
+	moov := binary.BigEndian.AppendUint32(nil, uint32(8+len(mvhd)))
+	moov = append(append(moov, "moov"...), mvhd...)
+	mdat := []byte{0, 0, 0, 16, 'm', 'd', 'a', 't', 1, 2, 3, 4, 5, 6, 7, 8}
+	return append(mdat, moov...)
+}
+
+func TestMOVSortsByQuickTimeCreationNotMtime(t *testing.T) {
+	want := time.Date(2021, 8, 9, 10, 11, 12, 0, time.UTC)
+	path := writeFile(t, filepath.Join(t.TempDir(), "IMG_0001.MOV"), quickTimeMovie(want))
+	mtime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	got := extractAt(t, videoMediaClass, path)
+	assertCapture(t, got, want, CaptureSourceQuickTime)
+	if got.ImpliedMediaFields["media.capture-time"] != want.Format(time.RFC3339) {
+		t.Errorf("media.capture-time = %q", got.ImpliedMediaFields["media.capture-time"])
+	}
+}
+
+func TestSidecarOutranksQuickTime(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, filepath.Join(dir, "clip.mov"), quickTimeMovie(time.Date(2021, 8, 9, 10, 11, 12, 0, time.UTC)))
+	writeFile(t, path+".xmp", sidecarFixture(t))
+	assertCapture(t, extractAt(t, videoMediaClass, path), time.Date(2023, 7, 4, 16, 30, 0, 0, time.UTC), CaptureSourceSidecar)
 }
