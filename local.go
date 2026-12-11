@@ -30,7 +30,21 @@ type LocalMetadata struct {
 	// rather than camera-recorded. Not emitted as a Fields key — core's local
 	// EXIF field contract is fixed (conformance), so the signal rides the struct.
 	CaptureTimeFromMtime bool
+	// CaptureTimeSource names where capture_date came from, one of the
+	// CaptureSource constants; empty when no capture date was found. Like
+	// CaptureTimeFromMtime it rides the struct, not Fields.
+	CaptureTimeSource string
 }
+
+// Capture-time sources, in precedence order (see resolveCaptureTime).
+const (
+	CaptureSourceSidecar  = "xmp-sidecar"
+	CaptureSourceEXIF     = "exif"
+	CaptureSourceXMP      = "xmp"
+	CaptureSourceIPTC     = "iptc"
+	CaptureSourceFilename = "filename"
+	CaptureSourceMtime    = "mtime"
+)
 
 type LocalEntity struct {
 	Kind        string
@@ -76,15 +90,20 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 			return LocalMetadata{}, fmt.Errorf("photos: read exif: %w", err)
 		}
 	}
+	cur, err := readCuration(ctx, class, path)
+	if err != nil {
+		return LocalMetadata{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return LocalMetadata{}, err
 	}
 	place := e.resolvePlace(md)
-	captureTime, fromMtime := resolveCaptureTime(md.CaptureTime, path)
+	captureTime, source := resolveCaptureTime(md.CaptureTime, cur, path)
 	implied := map[string]string{}
 	if class == imageMediaClass {
 		implied["media.class"] = "photo"
 	}
+	cur.addImpliedFields(implied)
 	if !captureTime.IsZero() {
 		implied["media.capture-time"] = captureTime.UTC().Format(time.RFC3339)
 	}
@@ -98,24 +117,40 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		Fields:               e.fieldsFromEXIF(md, place, captureTime),
 		ImpliedMediaFields:   implied,
 		Entities:             e.entitiesFromEXIF(root, path, place, captureTime),
-		CaptureTimeFromMtime: fromMtime,
+		CaptureTimeFromMtime: source == CaptureSourceMtime,
+		CaptureTimeSource:    source,
 	}, nil
 }
 
-// resolveCaptureTime returns the timestamp used for chronological sorting: the
-// EXIF capture time when present, otherwise the file's modification time as a
-// flagged fallback so a photo with missing/unparseable EXIF is
-// still browsable rather than dropped. A stat failure leaves the time zero — the
-// caller simply omits capture_date, exactly the pre-fallback behavior.
-func resolveCaptureTime(exifCapture time.Time, path string) (time.Time, bool) {
-	if !exifCapture.IsZero() {
-		return exifCapture, false
+// resolveCaptureTime returns the timestamp used for chronological sorting and
+// its source, taking the first source that has one: the XMP sidecar (user
+// curation from a DAM outranks what the camera embedded), EXIF
+// DateTimeOriginal, embedded XMP, IPTC, a camera filename pattern, and last
+// the file's modification time as a flagged fallback so a photo with no
+// recorded date is still browsable rather than dropped. A stat failure leaves
+// the time zero and the source empty — the caller simply omits capture_date.
+func resolveCaptureTime(exifCapture time.Time, cur curation, path string) (time.Time, string) {
+	for _, candidate := range []struct {
+		t      time.Time
+		source string
+	}{
+		{cur.sidecar.CaptureTime, CaptureSourceSidecar},
+		{exifCapture, CaptureSourceEXIF},
+		{cur.xmp.CaptureTime, CaptureSourceXMP},
+		{cur.iptc.CaptureTime, CaptureSourceIPTC},
+	} {
+		if !candidate.t.IsZero() {
+			return candidate.t, candidate.source
+		}
+	}
+	if t, ok := captureTimeFromFilename(path); ok {
+		return t, CaptureSourceFilename
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, ""
 	}
-	return info.ModTime(), true
+	return info.ModTime(), CaptureSourceMtime
 }
 
 // resolvePlace reverse-geocodes the image's GPS coordinates once, so callers

@@ -87,6 +87,12 @@ func Bundle() sdk.Bundle {
 			// hydrates them when it runs the local EXIF scraper.
 			{Name: "place", Type: "text", Filterable: true, Searchable: true,
 				Label: sdk.LocaleString{"en": "Location", "fr": "Lieu"}},
+			// XMP/IPTC curation (CORE-0307): the caption and the keywords
+			// joined with ", ", from the sidecar, embedded XMP or IPTC.
+			{Name: "caption", Type: "text", Searchable: true,
+				Label: sdk.LocaleString{"en": "Caption", "fr": "Légende"}},
+			{Name: "keywords", Type: "text", Searchable: true,
+				Label: sdk.LocaleString{"en": "Keywords", "fr": "Mots-clés"}},
 		},
 		EntityKinds: []sdk.EntityKind{
 			{

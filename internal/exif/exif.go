@@ -20,6 +20,7 @@
 package exif
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -152,88 +153,108 @@ func jpegExifSegment(r io.Reader) ([]byte, error) {
 }
 
 func jpegExifSegmentContext(ctx context.Context, r io.Reader) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	var payload []byte
+	err := scanJPEGSegments(ctx, r, func(marker byte) bool { return marker == 0xE1 }, func(_ byte, body []byte) bool {
+		if bytes.HasPrefix(body, exifIdentifier) {
+			payload = body[len(exifIdentifier):]
+			return true
+		}
+		// Any other APP1 (XMP, …): keep scanning.
+		return false
+	})
+	if err != nil {
 		return nil, err
+	}
+	return payload, nil
+}
+
+var exifIdentifier = []byte("Exif\x00\x00")
+
+// scanJPEGSegments walks a JPEG's metadata segments up to the start of scan
+// data, reading into memory only the bodies of markers want accepts (others
+// are skipped by length) and handing each to visit, which returns true to
+// stop. It returns nil once visit stops the scan, errNoExif at SOS/EOI or on a
+// malformed or truncated stream, errMarkerScanLimit past the marker or byte
+// budget, or the context's error.
+func scanJPEGSegments(ctx context.Context, r io.Reader, want func(marker byte) bool, visit func(marker byte, body []byte) bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	var soi [2]byte
 	if _, err := io.ReadFull(r, soi[:]); err != nil {
-		return nil, errNoExif
+		return errNoExif
 	}
 	if soi[0] != 0xFF || soi[1] != 0xD8 { // not a JPEG SOI
-		return nil, errNoExif
+		return errNoExif
 	}
 	var hdr [4]byte
 	bytesScanned := 2
 	for markerCount := 0; markerCount < maxJPEGMarkerCount; markerCount++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		// Each marker is 0xFF then a marker byte. Standalone 0xFF padding
 		// bytes are skipped.
 		if _, err := io.ReadFull(r, hdr[:2]); err != nil {
-			return nil, errNoExif
+			return errNoExif
 		}
 		bytesScanned += 2
 		for hdr[0] != 0xFF {
 			hdr[0] = hdr[1]
 			if _, err := io.ReadFull(r, hdr[1:2]); err != nil {
-				return nil, errNoExif
+				return errNoExif
 			}
 			bytesScanned++
 			if bytesScanned > maxJPEGMetadataBytes {
-				return nil, errMarkerScanLimit
+				return errMarkerScanLimit
 			}
 		}
 		for hdr[1] == 0xFF { // run of padding
 			if _, err := io.ReadFull(r, hdr[1:2]); err != nil {
-				return nil, errNoExif
+				return errNoExif
 			}
 			bytesScanned++
 			if bytesScanned > maxJPEGMetadataBytes {
-				return nil, errMarkerScanLimit
+				return errMarkerScanLimit
 			}
 		}
 		marker := hdr[1]
 		if marker == 0xD9 || marker == 0xDA { // EOI or SOS: no more metadata
-			return nil, errNoExif
+			return errNoExif
 		}
 		// Read the 2-byte big-endian segment length (includes the length
 		// bytes themselves).
 		if _, err := io.ReadFull(r, hdr[2:4]); err != nil {
-			return nil, errNoExif
+			return errNoExif
 		}
 		bytesScanned += 2
 		length := int(binary.BigEndian.Uint16(hdr[2:4]))
 		if length < 2 {
-			return nil, errNoExif
+			return errNoExif
 		}
 		bodyLen := length - 2
 		if bodyLen > maxExifSegment {
-			return nil, errNoExif
+			return errNoExif
 		}
 		if bodyLen > maxJPEGMetadataBytes-bytesScanned {
-			return nil, errMarkerScanLimit
+			return errMarkerScanLimit
 		}
 		bytesScanned += bodyLen
-		if marker != 0xE1 {
+		if !want(marker) {
 			if _, err := io.CopyN(io.Discard, r, int64(bodyLen)); err != nil {
-				return nil, errNoExif
+				return errNoExif
 			}
 			continue
 		}
 		body := make([]byte, bodyLen)
 		if _, err := io.ReadFull(r, body); err != nil {
-			return nil, errNoExif
+			return errNoExif
 		}
-		if len(body) >= 6 &&
-			body[0] == 'E' && body[1] == 'x' && body[2] == 'i' && body[3] == 'f' &&
-			body[4] == 0x00 && body[5] == 0x00 {
-			return body[6:], nil
+		if visit(marker, body) {
+			return nil
 		}
-		// Any other segment (APP0/JFIF, quantization tables, …): already
-		// consumed its body above, loop to the next marker.
 	}
-	return nil, errMarkerScanLimit
+	return errMarkerScanLimit
 }
 
 // EXIF tag IDs this reader extracts.

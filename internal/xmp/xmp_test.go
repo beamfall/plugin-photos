@@ -1,0 +1,61 @@
+package xmp
+
+import (
+	"os"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestParseSidecarFixture(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/curation/sidecar.xmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Parse(data)
+	want := time.Date(2023, 7, 4, 16, 30, 0, 0, time.UTC)
+	if !got.CaptureTime.Equal(want) {
+		t.Errorf("CaptureTime = %v, want %v (exif:DateTimeOriginal beats xmp:CreateDate)", got.CaptureTime, want)
+	}
+	if _, offset := got.CaptureTime.Zone(); offset != 2*3600 {
+		t.Errorf("offset = %d, want +02:00 kept", offset)
+	}
+	if got.Caption != "Fireworks over the lake" {
+		t.Errorf("Caption = %q, want the x-default entry", got.Caption)
+	}
+	if !reflect.DeepEqual(got.Keywords, []string{"fireworks", "lake", "summer"}) {
+		t.Errorf("Keywords = %q", got.Keywords)
+	}
+}
+
+func TestParseElementFormAndFallbacks(t *testing.T) {
+	data := []byte(`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<photoshop:DateCreated>2021-03-09</photoshop:DateCreated>
+<dc:description><rdf:Alt><rdf:li xml:lang="de">Nur Deutsch</rdf:li></rdf:Alt></dc:description>
+<dc:subject><rdf:Bag><rdf:li> a </rdf:li><rdf:li></rdf:li><rdf:li>a</rdf:li><rdf:li>b</rdf:li></rdf:Bag></dc:subject>
+</rdf:Description></rdf:RDF></x:xmpmeta>`)
+	got := Parse(data)
+	if want := time.Date(2021, 3, 9, 0, 0, 0, 0, time.UTC); !got.CaptureTime.Equal(want) {
+		t.Errorf("CaptureTime = %v, want %v", got.CaptureTime, want)
+	}
+	if got.Caption != "Nur Deutsch" {
+		t.Errorf("Caption = %q, want the only language as fallback", got.Caption)
+	}
+	if !reflect.DeepEqual(got.Keywords, []string{"a", "b"}) {
+		t.Errorf("Keywords = %q, want trimmed, deduplicated, non-empty", got.Keywords)
+	}
+}
+
+func TestParseRejectsGarbageAndOversize(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"empty":    nil,
+		"not xml":  []byte("\x00\x01garbage"),
+		"bad date": []byte(`<d xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:DateTimeOriginal="yesterday"/>`),
+		"oversize": append([]byte(`<d xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description>`), make([]byte, MaxPacketBytes)...),
+	} {
+		if got := Parse(data); !reflect.DeepEqual(got, Metadata{}) {
+			t.Errorf("%s: Parse = %+v, want zero", name, got)
+		}
+	}
+}
