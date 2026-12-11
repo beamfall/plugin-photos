@@ -2,7 +2,7 @@
 
 ### Requirement: Capture time follows a fixed precedence before mtime
 
-The hook SHALL take the capture time from the first source that yields one, in this order: the `.xmp` sidecar (`<file>.xmp`, then `<stem>.xmp`), EXIF `DateTimeOriginal`, embedded XMP, IPTC `DateCreated`/`TimeCreated`, a camera filename pattern, and last the file's modification time. Within XMP the order is `exif:DateTimeOriginal`, `photoshop:DateCreated`, `xmp:CreateDate`. A value without a zone is read as UTC wall-clock, like EXIF without an offset. `CaptureTimeSource` SHALL name the source used (`xmp-sidecar`, `exif`, `xmp`, `iptc`, `filename`, `mtime`), and `CaptureTimeFromMtime` SHALL stay true only for `mtime`.
+The hook SHALL take the capture time from the first source that yields one: the `.xmp` sidecar (`<file>.xmp`, then `<stem>.xmp`), EXIF `DateTimeOriginal`, embedded XMP, IPTC, a camera filename pattern, then the file's modification time. `CaptureTimeSource` SHALL name the source used, and `CaptureTimeFromMtime` SHALL be true only for `mtime`.
 
 #### Scenario: A stripped camera photo is dated from its filename
 
@@ -13,6 +13,15 @@ The hook SHALL take the capture time from the first source that yields one, in t
 
 - **WHEN** a photo has an EXIF capture time and a sidecar with a different `exif:DateTimeOriginal`
 - **THEN** the sidecar's time is used with source `xmp-sidecar`
+
+### Requirement: XMP and IPTC dates are read consistently
+
+Within XMP the date SHALL be the first of `exif:DateTimeOriginal`, `photoshop:DateCreated` and `xmp:CreateDate`; IPTC SHALL combine `DateCreated` (2:55) and `TimeCreated` (2:60). A value without a zone SHALL be read as UTC wall-clock, like EXIF without an offset.
+
+#### Scenario: A zoned XMP date keeps its offset
+
+- **WHEN** a sidecar carries `exif:DateTimeOriginal="2023-07-04T18:30:00+02:00"` and an older `xmp:CreateDate`
+- **THEN** the capture time is 2023-07-04T16:30:00Z with the +02:00 offset kept
 
 ### Requirement: Caption and keywords come from XMP and IPTC
 
