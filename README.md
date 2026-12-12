@@ -8,7 +8,7 @@ Beamfall Photos is the photo plugin for [Beamfall Core](https://github.com/beamf
 picture's own metadata to sort it by when it was taken, group it into albums, and label where it
 was taken. It works offline, needs no configuration, and calls no outside service.
 
-It is free and open source under [AGPL-3.0](LICENSE).
+It is free and open source under [AGPL-3.0-only](LICENSE).
 
 ## Features
 
