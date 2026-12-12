@@ -97,10 +97,11 @@ func heifItemExtent(iloc []byte, want uint32) (offset, length uint64, ok bool) {
 		indexSize = int(iloc[5] & 0xf)
 	}
 	r := reader{b: iloc[6:]}
-	count := uint64(r.uint(2))
+	countSize := 2
 	if version == 2 {
-		count = r.uint(4)
+		countSize = 4
 	}
+	count := r.uint(countSize)
 	for ; count > 0 && !r.bad; count-- {
 		idSize := 2
 		if version == 2 {
