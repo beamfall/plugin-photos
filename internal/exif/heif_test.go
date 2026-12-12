@@ -119,3 +119,14 @@ func TestReadHEICDegradesToZero(t *testing.T) {
 		t.Errorf("no Exif item: %v %v", md, err)
 	}
 }
+
+// TestHEIFItemExtentRejectsZeroWidthExtents keeps a crafted iloc whose offset,
+// length and index fields are all zero bytes wide from spinning through
+// thousands of empty extents per item.
+func TestHEIFItemExtentRejectsZeroWidthExtents(t *testing.T) {
+	iloc := []byte{1, 0, 0, 0, 0x00, 0x00, 0, 1}      // v1, all sizes 0, one item
+	iloc = append(iloc, 0, 1, 0, 0, 0, 0, 0xff, 0xff) // id 1, method 0, ref 0, 65535 extents
+	if _, _, ok := heifItemExtent(iloc, 1); ok {
+		t.Fatal("zero-width extents accepted")
+	}
+}

@@ -115,6 +115,11 @@ func heifItemExtent(iloc []byte, want uint32) (offset, length uint64, ok bool) {
 		r.uint(2) // data reference index
 		base := r.uint(baseSize)
 		extents := r.uint(2)
+		// Each extent must occupy at least one byte, or a crafted iloc with
+		// zero-width fields could declare 65535 empty extents per item.
+		if extents > 0 && indexSize+offsetSize+lengthSize == 0 {
+			return 0, 0, false
+		}
 		var first, firstLen uint64
 		for i := uint64(0); i < extents && !r.bad; i++ {
 			r.uint(indexSize)
