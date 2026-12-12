@@ -24,12 +24,13 @@ type containerFormat struct {
 	parse   func(prefix []byte) Metadata
 }
 
-// containerFormats is the RAW dispatch table. A stream matching none of them
-// (JPEG, PNG, HEIC, anything else) takes the JPEG marker scan.
+// containerFormats is the container dispatch table. A stream matching none of them
+// (JPEG, PNG, anything else) takes the JPEG marker scan.
 var containerFormats = []containerFormat{
 	{matches: isTIFFContainer, parse: parseExif},
 	{matches: isRAF, parse: parseRAF},
 	{matches: isCR3, parse: parseCR3},
+	{matches: isHEIF, parse: parseHEIF},
 }
 
 // peekSignature reads the stream's first bytes and returns them with a reader
