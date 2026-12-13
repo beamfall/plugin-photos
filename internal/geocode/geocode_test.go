@@ -19,8 +19,10 @@ func TestReverseKnownCity(t *testing.T) {
 		{"nyc", 40.7128, -74.0060, "New York, United States"},
 		{"sydney", -33.8688, 151.2093, "Sydney, Australia"},
 		// A coordinate between two cities resolves to the nearer one: the
-		// Bay Area is closer to San Francisco than Los Angeles.
-		{"bay-area", 37.4, -122.1, "San Francisco, United States"},
+		// Bay Area is closer to San Francisco than Los Angeles, and Mountain
+		// View is closer to San Jose than to San Francisco.
+		{"bay-area", 37.77, -122.45, "San Francisco, United States"},
+		{"south-bay", 37.4, -122.1, "San Jose, United States"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

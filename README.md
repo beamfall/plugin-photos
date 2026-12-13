@@ -67,6 +67,16 @@ script/gate.sh fuzz    # a bounded fuzz run of the EXIF reader
 `Bundle()` and the extraction hook. CI runs the same checks on every pull request and every push to `main`; see
 [`.github/workflows/conformance.yml`](.github/workflows/conformance.yml).
 
+## Place data
+
+The city table in [`internal/geocode/cities.go`](internal/geocode/cities.go) is generated from
+[Natural Earth](https://www.naturalearthdata.com/) populated places (version 5.1.2, public domain), keeping
+every place with a maximum population of at least 50,000. Do not edit it by hand. Regenerate it with
+[`tools/geocode/gen_cities.py`](tools/geocode/gen_cities.py); the source archive, threshold, row count and
+file digest are recorded in
+[`internal/geocode/cities_provenance.json`](internal/geocode/cities_provenance.json), and a test fails
+if they drift. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Contributing
 
 Contributions need a signed Contributor License Agreement. See [CONTRIBUTING.md](CONTRIBUTING.md)

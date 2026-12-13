@@ -3,14 +3,14 @@
 // external geocoding API is deliberately not used — it would send a user's
 // photo locations off the server.
 //
-// DEPENDENCY-LIGHT STAND-IN. The bundled dataset is a small table of major
-// world cities (see cities.go) resolved by great-circle nearest-neighbor. It
-// returns city/country-granularity names — enough to label a photo "near
+// The bundled dataset is Natural Earth populated places with pop_max >= 50,000
+// (see cities.go and cities_provenance.json) resolved by great-circle
+// nearest-neighbor. It returns city/country-granularity names — enough to label a photo "near
 // Paris, France" or "near Tokyo, Japan", not street-level precision. It is a
 // coarse, zero-configuration default behind a stable seam (the Geocoder
-// interface), swappable for a finer dataset (Natural Earth / GeoNames cities-1000) without touching
-// any caller. The Reverse signature and the "near <place>" contract are the
-// seam; the table is the swappable part.
+// interface), swappable for a finer dataset without touching any
+// caller. The Reverse signature and the "near <place>" contract are the seam;
+// the table is the swappable part.
 package geocode
 
 import (
@@ -57,7 +57,7 @@ func NewTable() *Table {
 }
 
 // Reverse implements Geocoder by linear nearest-neighbor scan over the bundled
-// points. The table is small (tens of points), so a linear scan is simpler and
+// points. The table is modest (about 4,200 points), so a linear scan is simpler and
 // faster than any spatial index and avoids a dependency — when the table is
 // swapped for a large dataset, the index moves behind this same method.
 func (t *Table) Reverse(lat, lon float64) (string, error) {

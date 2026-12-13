@@ -1,0 +1,11 @@
+{
+  "dataset": "Natural Earth populated places (ne_10m_populated_places_simple)",
+  "version": "5.1.2",
+  "url": "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_populated_places_simple.zip",
+  "archiveSha256": "2963ee08f7743f13f37d5243acd77a2f7a510e26a36c7e04b920f1b381f2b251",
+  "license": "Public domain (https://www.naturalearthdata.com/about/terms-of-use/); credit given voluntarily",
+  "generatorCommand": "/opt/homebrew/bin/python3.12 -I tools/geocode/gen_cities.py --zip ne_10m_populated_places_simple.zip",
+  "threshold": "pop_max >= 50000",
+  "rowCount": 4215,
+  "citiesGoSha256": "15a9796c7a0a3e2246eac7168fedfa1722800c2b78d21077d804a071ccedb2d9"
+}
