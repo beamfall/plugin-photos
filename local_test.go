@@ -140,8 +140,10 @@ func TestExtractLocalEXIF(t *testing.T) {
 	if got := result.ImpliedMediaFields["media.album"]; got != "Paris Trip" {
 		t.Errorf("album = %v, want Paris Trip", got)
 	}
-	if got := result.ImpliedMediaFields["media.capture-time"]; got != "2021-07-14T09:30:15Z" {
-		t.Errorf("capture-time = %v, want 2021-07-14T09:30:15Z", got)
+	// No OffsetTimeOriginal or GPS time: the UTC reading is a guess, so it
+	// sorts (capture_date) but never feeds pairing's capture-time.
+	if got, ok := result.ImpliedMediaFields["media.capture-time"]; ok {
+		t.Errorf("capture-time = %v, want absent for an offset-less EXIF time", got)
 	}
 	if got := result.Fields["capture_date"]; got != "2021-07-14T09:30:15Z" {
 		t.Errorf("capture_date = %v, want 2021-07-14T09:30:15Z", got)

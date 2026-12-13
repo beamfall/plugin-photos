@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/beamfall/plugin-photos/internal/exif"
@@ -105,8 +106,8 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		implied["media.class"] = "photo"
 	}
 	cur.addImpliedFields(implied)
-	if !captureTime.IsZero() {
-		implied["media.capture-time"] = captureTime.UTC().Format(time.RFC3339)
+	if embedded := embeddedCaptureTime(md, cur); !embedded.IsZero() {
+		implied["media.capture-time"] = embedded.Format(time.RFC3339)
 	}
 	if album := albumTitleForPath(root, path); album != "" {
 		// Mirror the folder-derived Album entity into Core's Media
@@ -114,13 +115,41 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		// renames must propagate without a rescan.
 		implied["media.album"] = album
 	}
+	fields := e.fieldsFromEXIF(md, place, captureTime)
+	if key := pairingKey(md.ContentIdentifier, cur.contentID); key != "" {
+		fields["pairing_key"] = key
+	}
 	return LocalMetadata{
-		Fields:               e.fieldsFromEXIF(md, place, captureTime),
+		Fields:               fields,
 		ImpliedMediaFields:   implied,
 		Entities:             e.entitiesFromEXIF(root, path, place, captureTime),
 		CaptureTimeFromMtime: source == CaptureSourceMtime,
 		CaptureTimeSource:    source,
 	}, nil
+}
+
+// embeddedCaptureTime is the capture instant Core's Live Photo pairing
+// compares (ADR-0045 amendment A.2.1): only embedded metadata whose UTC offset
+// is known, EXIF DateTimeOriginal with OffsetTimeOriginal or GPS time, or a
+// clip's QuickTime creation time (stored in UTC). A sidecar, filename, mtime
+// or offset-less EXIF time is zero here, so pairing never trusts a guess.
+func embeddedCaptureTime(md exif.Metadata, cur curation) time.Time {
+	if md.HasCaptureOffset && !md.CaptureTime.IsZero() {
+		return md.CaptureTime
+	}
+	return cur.quickTime
+}
+
+// pairingKey is the Live Photo pairing key Core matches within a directory
+// (ADR-0045 amendment A.2.1, cid tier): the Apple ContentIdentifier, trimmed
+// and case-folded, from the still's MakerNote or the clip's QuickTime keys.
+func pairingKey(ids ...string) string {
+	for _, id := range ids {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+			return "cid:" + id
+		}
+	}
+	return ""
 }
 
 // resolveCaptureTime returns the timestamp used for chronological sorting and

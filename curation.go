@@ -26,6 +26,8 @@ type curation struct {
 	iptc         iptc.Metadata
 	// quickTime is a video's moov/mvhd creation time.
 	quickTime time.Time
+	// contentID is a video's Apple ContentIdentifier (Live Photo clip).
+	contentID string
 }
 
 // readCuration reads the sidecar for any class and the embedded segments for
@@ -40,6 +42,9 @@ func readCuration(ctx context.Context, class, path string) (curation, error) {
 			return curation{}, fmt.Errorf("photos: read quicktime creation time: %w", err)
 		}
 		cur.quickTime = created
+		if cur.contentID, err = quicktime.ContentIdentifierFile(ctx, path); err != nil {
+			return curation{}, fmt.Errorf("photos: read quicktime content identifier: %w", err)
+		}
 		return cur, nil
 	}
 	embedded, err := exif.ReadEmbeddedFileContext(ctx, path)

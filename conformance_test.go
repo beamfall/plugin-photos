@@ -67,20 +67,40 @@ func TestExtractLocalConformance(t *testing.T) {
 
 	assertLocalFieldKeysConform(t, Bundle(), got)
 	assertLocalEntityCardinalitiesConform(t, Bundle(), got.Entities)
+
+	// A Live Photo still adds the optional pairing_key and an offset-known
+	// media.capture-time; both must conform too.
+	live := extractAt(t, imageMediaClass, writeFile(t, filepath.Join(root, "IMG_1.JPG"), livePhotoJPEG("2024:05:06 14:15:16", "+02:00", "ID-1")))
+	if _, ok := live.Fields["pairing_key"]; !ok {
+		t.Fatal("Live Photo fixture emitted no pairing_key")
+	}
+	for key := range live.Fields {
+		if _, ok := coreLocalFields[key]; !ok && !optionalCoreLocalFields[key] {
+			t.Errorf("Live Photo ExtractLocal emitted field key %q that core does not read", key)
+		}
+	}
+	assertImpliedFieldsDeclared(t, Bundle(), live)
 }
+
+// coreLocalFields mirrors core scan.mediaFieldsFromLocalMetadata's local-file
+// key contract: each key every photo emits, and the media field it fills.
+var coreLocalFields = map[string]string{
+	"capture_date": "capture-date",
+	"camera_make":  "camera-make",
+	"camera_model": "camera-model",
+	"width":        "width",
+	"height":       "height",
+	"orientation":  "orientation",
+	"place":        "place",
+}
+
+// optionalCoreLocalFields are keys core reads into a core-owned field the
+// Bundle does not declare: pairing_key becomes store.PairingKeyField (ADR-0045
+// amendment A.2.1).
+var optionalCoreLocalFields = map[string]bool{"pairing_key": true}
 
 func assertLocalFieldKeysConform(t *testing.T, b sdk.Bundle, got LocalMetadata) {
 	t.Helper()
-	// Mirrors core scan.mediaFieldsFromLocalMetadata's local-file key contract.
-	coreLocalFields := map[string]string{
-		"capture_date": "capture-date",
-		"camera_make":  "camera-make",
-		"camera_model": "camera-model",
-		"width":        "width",
-		"height":       "height",
-		"orientation":  "orientation",
-		"place":        "place",
-	}
 	mediaFieldTypes := b.MediaFieldTypes()
 	for key, field := range coreLocalFields {
 		if _, ok := got.Fields[key]; !ok {
@@ -91,10 +111,16 @@ func assertLocalFieldKeysConform(t *testing.T, b sdk.Bundle, got LocalMetadata) 
 		}
 	}
 	for key := range got.Fields {
-		if _, ok := coreLocalFields[key]; !ok {
+		if _, ok := coreLocalFields[key]; !ok && !optionalCoreLocalFields[key] {
 			t.Errorf("ExtractLocal emitted field key %q that core does not read", key)
 		}
 	}
+	assertImpliedFieldsDeclared(t, b, got)
+}
+
+func assertImpliedFieldsDeclared(t *testing.T, b sdk.Bundle, got LocalMetadata) {
+	t.Helper()
+	mediaFieldTypes := b.MediaFieldTypes()
 	for key, value := range got.ImpliedMediaFields {
 		if value == "" {
 			t.Errorf("ExtractLocal implied media field %q has empty value", key)

@@ -116,3 +116,144 @@ func findBox(ctx context.Context, r io.ReadSeeker, start, end int64, kind string
 	}
 	return 0, 0, false, nil
 }
+
+// contentIdentifierKey is the QuickTime metadata key an iPhone writes into a
+// Live Photo's clip, holding the same id as the still's MakerNote.
+const contentIdentifierKey = "com.apple.quicktime.content.identifier"
+
+const (
+	maxMetaChildren   = 64
+	maxMetadataKeys   = 256
+	maxMetadataKeyLen = 256
+	maxIdentifierLen  = 128
+)
+
+// ContentIdentifierFile is ContentIdentifier for the file at path. Only
+// opening the file or a cancelled context fails.
+func ContentIdentifierFile(ctx context.Context, path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	return ContentIdentifier(ctx, f)
+}
+
+// ContentIdentifier returns the moov/meta (mdta keys and ilst) value of
+// com.apple.quicktime.content.identifier, "" when absent or malformed.
+func ContentIdentifier(ctx context.Context, r io.ReadSeeker) (string, error) {
+	moovStart, moovEnd, ok, err := findBox(ctx, r, 0, -1, "moov", maxTopLevelBoxes)
+	if err != nil || !ok {
+		return "", err
+	}
+	metaStart, metaEnd, ok, err := findBox(ctx, r, moovStart, moovEnd, "meta", maxMoovChildren)
+	if err != nil || !ok {
+		return "", err
+	}
+	// QuickTime's meta is a plain atom; the ISO form is a full box whose
+	// body opens with four bytes of version and flags.
+	if isFullBoxBody(r, metaStart, metaEnd) {
+		metaStart += 4
+	}
+	keysStart, keysEnd, ok, err := findBox(ctx, r, metaStart, metaEnd, "keys", maxMetaChildren)
+	if err != nil || !ok {
+		return "", err
+	}
+	index, ok := keyIndex(r, keysStart, keysEnd)
+	if !ok {
+		return "", nil
+	}
+	ilstStart, ilstEnd, ok, err := findBox(ctx, r, metaStart, metaEnd, "ilst", maxMetaChildren)
+	if err != nil || !ok {
+		return "", err
+	}
+	var kind [4]byte
+	binary.BigEndian.PutUint32(kind[:], index)
+	itemStart, itemEnd, ok, err := findBox(ctx, r, ilstStart, ilstEnd, string(kind[:]), maxMetadataKeys)
+	if err != nil || !ok {
+		return "", err
+	}
+	dataStart, dataEnd, ok, err := findBox(ctx, r, itemStart, itemEnd, "data", 4)
+	if err != nil || !ok {
+		return "", err
+	}
+	return utf8DataValue(r, dataStart, dataEnd), nil
+}
+
+// isFullBoxBody reports whether a meta body opens with version and flags
+// rather than a child box: a child box's type sits at bytes 4-8.
+func isFullBoxBody(r io.ReadSeeker, start, end int64) bool {
+	var head [8]byte
+	if end-start < int64(len(head)) {
+		return false
+	}
+	if _, err := r.Seek(start, io.SeekStart); err != nil {
+		return false
+	}
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return false
+	}
+	return binary.BigEndian.Uint32(head[:4]) == 0 && string(head[4:8]) != "hdlr"
+}
+
+// keyIndex returns the 1-based index of contentIdentifierKey in a keys box.
+func keyIndex(r io.ReadSeeker, start, end int64) (uint32, bool) {
+	var head [8]byte
+	if end-start < int64(len(head)) {
+		return 0, false
+	}
+	if _, err := r.Seek(start, io.SeekStart); err != nil {
+		return 0, false
+	}
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return 0, false
+	}
+	count := min(binary.BigEndian.Uint32(head[4:8]), maxMetadataKeys)
+	pos := start + int64(len(head))
+	for i := uint32(1); i <= count; i++ {
+		var entry [8]byte
+		if pos+int64(len(entry)) > end {
+			return 0, false
+		}
+		if _, err := io.ReadFull(r, entry[:]); err != nil {
+			return 0, false
+		}
+		size := int64(binary.BigEndian.Uint32(entry[:4]))
+		if size < int64(len(entry)) || size-int64(len(entry)) > maxMetadataKeyLen || pos+size > end {
+			return 0, false
+		}
+		name := make([]byte, size-int64(len(entry)))
+		if _, err := io.ReadFull(r, name); err != nil {
+			return 0, false
+		}
+		if string(entry[4:8]) == "mdta" && string(name) == contentIdentifierKey {
+			return i, true
+		}
+		pos += size
+	}
+	return 0, false
+}
+
+// utf8DataValue reads a data box body (type, locale, value) holding UTF-8
+// text (well-known type 1); any other type or size reads as "".
+func utf8DataValue(r io.ReadSeeker, start, end int64) string {
+	var head [8]byte
+	size := end - start - int64(len(head))
+	if size <= 0 || size > maxIdentifierLen {
+		return ""
+	}
+	if _, err := r.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return ""
+	}
+	if binary.BigEndian.Uint32(head[:4]) != 1 {
+		return ""
+	}
+	value := make([]byte, size)
+	if _, err := io.ReadFull(r, value); err != nil {
+		return ""
+	}
+	return string(value)
+}

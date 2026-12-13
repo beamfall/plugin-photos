@@ -70,6 +70,10 @@ type Metadata struct {
 	HasGPS    bool
 	Latitude  float64
 	Longitude float64
+	// ContentIdentifier is the Apple MakerNote ContentIdentifier (MakerNote
+	// tag 0x0011): the id an iPhone writes into both halves of a Live Photo.
+	// Empty when absent or when the MakerNote is not Apple's.
+	ContentIdentifier string
 }
 
 // maxExifSegment caps the APP1 payload this reader will buffer. The JPEG APP1
@@ -266,6 +270,7 @@ const (
 	tagGPSIFDPointer      = 0x8825
 	tagDateTimeOriginal   = 0x9003
 	tagOffsetTimeOriginal = 0x9011
+	tagMakerNote          = 0x927C
 	tagPixelXDimension    = 0xA002
 	tagPixelYDimension    = 0xA003
 
@@ -283,6 +288,7 @@ const (
 	typeShort    uint16 = 3
 	typeLong     uint16 = 4
 	typeRational uint16 = 5
+	typeUndef    uint16 = 7
 )
 
 // parseExif walks the TIFF structure in a buffered Exif payload and fills the
@@ -389,6 +395,10 @@ func readIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) (exifIF
 			exifIFD = int(bo.Uint32(valueField))
 		case tagGPSIFDPointer:
 			gpsIFD = int(bo.Uint32(valueField))
+		case tagMakerNote:
+			if id := appleContentIdentifier(undefinedValue(tiff, bo, typ, comps, valueField)); id != "" {
+				md.ContentIdentifier = id
+			}
 		}
 		entry += 12
 	}
@@ -580,6 +590,58 @@ func asciiValue(tiff []byte, bo binary.ByteOrder, typ uint16, comps int, valueFi
 		out = out[:len(out)-1]
 	}
 	return string(out)
+}
+
+// undefinedValue returns an UNDEFINED tag's bytes stored past the value
+// field; inline (four bytes or fewer) values and bad extents read as nil.
+func undefinedValue(tiff []byte, bo binary.ByteOrder, typ uint16, comps int, valueField []byte) []byte {
+	if typ != typeUndef || comps <= 4 {
+		return nil
+	}
+	off := int(bo.Uint32(valueField))
+	if off < 0 || uint(off)+uint(comps) > uint(len(tiff)) {
+		return nil
+	}
+	return tiff[off : off+comps]
+}
+
+// Apple MakerNote layout: "Apple iOS\0", a two-byte version, a byte-order
+// mark, then one IFD whose value offsets count from the MakerNote's start.
+const (
+	appleMakerNotePrefix       = "Apple iOS\x00"
+	appleMakerNoteIFD          = 14
+	appleTagContentIdentifier  = 0x0011
+	maxAppleMakerNoteEntries   = 256
+	maxContentIdentifierLength = 128
+)
+
+// appleContentIdentifier reads tag 0x0011 from an Apple MakerNote, or "" when
+// note is not one or the tag is absent.
+func appleContentIdentifier(note []byte) string {
+	if len(note) < appleMakerNoteIFD+2 || string(note[:len(appleMakerNotePrefix)]) != appleMakerNotePrefix {
+		return ""
+	}
+	bo := tiffByteOrders[string(note[12:14])]
+	if bo == nil {
+		return ""
+	}
+	count := min(int(bo.Uint16(note[appleMakerNoteIFD:appleMakerNoteIFD+2])), maxAppleMakerNoteEntries)
+	entry := appleMakerNoteIFD + 2
+	for range count {
+		if entry+12 > len(note) {
+			return ""
+		}
+		if bo.Uint16(note[entry:entry+2]) == appleTagContentIdentifier {
+			typ := bo.Uint16(note[entry+2 : entry+4])
+			comps := int(bo.Uint32(note[entry+4 : entry+8]))
+			if comps > maxContentIdentifierLength {
+				return ""
+			}
+			return asciiValue(note, bo, typ, comps, note[entry+8:entry+12])
+		}
+		entry += 12
+	}
+	return ""
 }
 
 // shortValue reads a SHORT tag from the inline value field.
