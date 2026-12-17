@@ -38,7 +38,7 @@ Use normal repo-local CLI and shell tools.
 
 ## Corvint context
 
-Before editing, read `corvint context "<task>"` or `corvint impact <path>...`; before choosing tests,
+Before editing, read `corvint context --path <path>` or `corvint impact <path>...`; before choosing tests,
 run `corvint affected --base <origin/main sha>`. **Verify:** `script/gate.sh`.
 
 ## Contributing and license
