@@ -37,6 +37,8 @@ type Metadata struct {
 	MotionPhoto bool
 	// ProjectionType is GPano:ProjectionType (e.g. "equirectangular").
 	ProjectionType string
+	// Place is photoshop:City, trimmed.
+	Place string
 }
 
 const (
@@ -59,6 +61,7 @@ var dateProperties = []xml.Name{
 
 var (
 	propDescription    = xml.Name{Space: nsDC, Local: "description"}
+	propCity           = xml.Name{Space: nsPhotoshop, Local: "City"}
 	propSubject        = xml.Name{Space: nsDC, Local: "subject"}
 	propRating         = xml.Name{Space: nsXMP, Local: "Rating"}
 	propMotionPhoto    = xml.Name{Space: nsGCamera, Local: "MotionPhoto"}
@@ -67,7 +70,7 @@ var (
 )
 
 func tracked(name xml.Name) bool {
-	if name == propDescription || name == propSubject || name == propRating ||
+	if name == propDescription || name == propSubject || name == propRating || name == propCity ||
 		name == propMotionPhoto || name == propMicroVideo || name == propProjectionType {
 		return true
 	}
@@ -113,6 +116,9 @@ func Parse(data []byte) Metadata {
 	}
 	if items := values[propProjectionType]; len(items) > 0 {
 		md.ProjectionType = strings.ToLower(strings.TrimSpace(items[0].text))
+	}
+	if items := values[propCity]; len(items) > 0 && items[0].text != "" {
+		md.Place = items[0].text
 	}
 	return md
 }

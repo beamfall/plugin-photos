@@ -103,6 +103,9 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		return LocalMetadata{}, err
 	}
 	place := e.resolvePlace(md)
+	if place == "" {
+		place = cur.place()
+	}
 	captureTime, source := resolveCaptureTime(md.CaptureTime, cur, path)
 	implied := map[string]string{}
 	if class == imageMediaClass {

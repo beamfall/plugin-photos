@@ -62,9 +62,10 @@ func SidecarSignature(mediaPath string) (string, error) {
 	return fmt.Sprintf("%s|%d|%d", path, info.Size(), info.ModTime().UnixNano()), nil
 }
 
-// LocalSidecarHydration reads the caption, keywords and rating of mediaPath's
-// .xmp sidecar. It returns a zero value when there is no sidecar. A sidecar
-// that is too large or cannot be read is Unreadable.
+// LocalSidecarHydration reads the caption, keywords, rating and place
+// (photoshop:City) of mediaPath's .xmp sidecar. It returns a zero value when
+// there is no sidecar. A sidecar that is too large or cannot be read is
+// Unreadable.
 func LocalSidecarHydration(mediaPath string) SidecarHydration {
 	path, _, err := findSidecar(mediaPath)
 	if err != nil {
@@ -91,6 +92,9 @@ func LocalSidecarHydration(mediaPath string) SidecarHydration {
 	}
 	if meta.Rating > 0 {
 		out.MediaFields = append(out.MediaFields, SidecarField{"rating", strconv.Itoa(meta.Rating)})
+	}
+	if meta.Place != "" {
+		out.MediaFields = append(out.MediaFields, SidecarField{"place", meta.Place})
 	}
 	return out
 }

@@ -1,6 +1,7 @@
 package photos
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,5 +56,46 @@ func TestLocalSidecarHydrationOversizeIsUnreadable(t *testing.T) {
 	writeFile(t, filepath.Join(root, "photo.xmp"), make([]byte, 2<<20))
 	if got := LocalSidecarHydration(media); !got.Unreadable {
 		t.Fatalf("oversize sidecar = %+v, want Unreadable", got)
+	}
+}
+
+func TestLocalSidecarHydrationAndExtractLocalPlaceRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	media := writeFile(t, filepath.Join(root, "Trip", "photo.jpg"), []byte("not-a-gps-jpeg"))
+	xmpPacket := []byte(`<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="Kyoto, Japan"/>
+</rdf:RDF></x:xmpmeta>`)
+	writeFile(t, filepath.Join(root, "Trip", "photo.xmp"), xmpPacket)
+
+	sidecar := LocalSidecarHydration(media)
+	if sidecar.Unreadable || sidecar.Signature == "" {
+		t.Fatalf("LocalSidecarHydration: %+v", sidecar)
+	}
+	var gotSidecarPlace string
+	for _, f := range sidecar.MediaFields {
+		if f.Name == "place" {
+			gotSidecarPlace = f.Text
+		}
+	}
+	if gotSidecarPlace != "Kyoto, Japan" {
+		t.Fatalf("LocalSidecarHydration place = %q, want %q", gotSidecarPlace, "Kyoto, Japan")
+	}
+
+	extracted, err := New().ExtractLocal(context.Background(), imageMediaClass, root, media)
+	if err != nil {
+		t.Fatalf("ExtractLocal: %v", err)
+	}
+	if got, _ := extracted.Fields["place"].(string); got != "Kyoto, Japan" {
+		t.Fatalf("ExtractLocal Fields[place] = %q, want %q", got, "Kyoto, Japan")
+	}
+	var foundLoc bool
+	for _, ent := range extracted.Entities {
+		if ent.Kind == "location" && ent.Title == "Kyoto, Japan" {
+			foundLoc = true
+		}
+	}
+	if !foundLoc {
+		t.Fatalf("ExtractLocal Entities = %+v, want location entity %q", extracted.Entities, "Kyoto, Japan")
 	}
 }
