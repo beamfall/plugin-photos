@@ -33,7 +33,7 @@ type curation struct {
 // readCuration reads the sidecar for any class and the embedded segments for
 // images. Missing or unreadable curation is empty; only cancellation and an
 // I/O error on the Media file itself fail.
-func readCuration(ctx context.Context, class, path string) (curation, error) {
+func readCuration(ctx context.Context, class, path string, embedded exif.Embedded) (curation, error) {
 	var cur curation
 	cur.sidecar = readSidecar(path)
 	if class != imageMediaClass {
@@ -46,10 +46,6 @@ func readCuration(ctx context.Context, class, path string) (curation, error) {
 			return curation{}, fmt.Errorf("photos: read quicktime content identifier: %w", err)
 		}
 		return cur, nil
-	}
-	embedded, err := exif.ReadEmbeddedFileContext(ctx, path)
-	if err != nil {
-		return curation{}, fmt.Errorf("photos: read embedded xmp/iptc: %w", err)
 	}
 	cur.xmp = xmp.Parse(embedded.XMP)
 	cur.iptc = iptc.ParsePhotoshop(embedded.Photoshop)

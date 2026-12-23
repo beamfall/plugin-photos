@@ -1,6 +1,13 @@
 package exif
 
-import "encoding/binary"
+import (
+	"context"
+	"encoding/binary"
+	"io"
+	"math"
+)
+
+const maxHEIFTopLevelBoxes = 256
 
 // heifBrands are the ftyp major brands of HEIC, HEIF and AVIF stills, which
 // all keep Exif as a metadata item located through meta/iinf and meta/iloc.
@@ -18,19 +25,109 @@ func isHEIF(head []byte) bool {
 // unknown structure degrades to zero metadata.
 func parseHEIF(prefix []byte) Metadata {
 	meta := isoChild(prefix, "meta")
-	if len(meta) < 4 { // version and flags precede a full box's children
+	offset, length, ok := heifExifLocation(meta)
+	if !ok || offset > uint64(len(prefix)) || length > uint64(len(prefix))-offset || length < 4 {
 		return Metadata{}
+	}
+	return parseHEIFExifItem(prefix[offset : offset+length])
+}
+
+// readHEIFSeeker locates the top-level meta box in a HEIC/HEIF/AVIF stream by
+// seeking past box headers (so a meta box placed after a multi-megabyte mdat
+// box is still found within a bounded metadata read), then seeks to the Exif
+// item extent and parses it.
+func readHEIFSeeker(ctx context.Context, rs io.ReadSeeker, base int64) (Metadata, error) {
+	cr := ctxReader{ctx: ctx, r: rs}
+	var hdr [8]byte
+	for range maxHEIFTopLevelBoxes {
+		if err := ctx.Err(); err != nil {
+			return Metadata{}, err
+		}
+		if _, err := io.ReadFull(cr, hdr[:]); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return Metadata{}, ctxErr
+			}
+			return Metadata{}, nil
+		}
+		kind := string(hdr[4:8])
+		size := uint64(binary.BigEndian.Uint32(hdr[:4]))
+		headerLen := uint64(8)
+		if size == 1 {
+			var ext [8]byte
+			if _, err := io.ReadFull(cr, ext[:]); err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return Metadata{}, ctxErr
+				}
+				return Metadata{}, nil
+			}
+			size = binary.BigEndian.Uint64(ext[:])
+			headerLen = 16
+		}
+		if size != 0 && size < headerLen {
+			return Metadata{}, nil
+		}
+		if kind == "meta" {
+			var limit int64 = maxContainerMetadataBytes
+			if size != 0 {
+				bodyLen := size - headerLen
+				if bodyLen > maxContainerMetadataBytes {
+					bodyLen = maxContainerMetadataBytes
+				}
+				limit = int64(bodyLen)
+			}
+			meta, err := io.ReadAll(io.LimitReader(cr, limit))
+			if err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return Metadata{}, ctxErr
+				}
+				return Metadata{}, nil
+			}
+			offset, length, ok := heifExifLocation(meta)
+			if !ok || length < 4 || length > maxContainerMetadataBytes || offset > uint64(math.MaxInt64-base) {
+				return Metadata{}, nil
+			}
+			if _, err := rs.Seek(base+int64(offset), io.SeekStart); err != nil {
+				return Metadata{}, nil
+			}
+			item := make([]byte, length)
+			if _, err := io.ReadFull(cr, item); err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return Metadata{}, ctxErr
+				}
+				return Metadata{}, nil
+			}
+			return parseHEIFExifItem(item), nil
+		}
+		if size == 0 {
+			return Metadata{}, nil
+		}
+		skip := size - headerLen
+		if skip > math.MaxInt64 {
+			return Metadata{}, nil
+		}
+		if _, err := rs.Seek(int64(skip), io.SeekCurrent); err != nil {
+			return Metadata{}, nil
+		}
+	}
+	return Metadata{}, nil
+}
+
+func heifExifLocation(meta []byte) (offset, length uint64, ok bool) {
+	if len(meta) < 4 { // version and flags precede a full box's children
+		return 0, 0, false
 	}
 	children := meta[4:]
 	id, ok := heifExifItemID(isoChild(children, "iinf"))
 	if !ok {
+		return 0, 0, false
+	}
+	return heifItemExtent(isoChild(children, "iloc"), id)
+}
+
+func parseHEIFExifItem(item []byte) Metadata {
+	if len(item) < 4 {
 		return Metadata{}
 	}
-	offset, length, ok := heifItemExtent(isoChild(children, "iloc"), id)
-	if !ok || offset > uint64(len(prefix)) || length > uint64(len(prefix))-offset || length < 4 {
-		return Metadata{}
-	}
-	item := prefix[offset : offset+length]
 	// The item opens with the big-endian distance from its fourth byte to the
 	// TIFF header, which skips an optional "Exif\0\0" identifier.
 	skip := uint64(binary.BigEndian.Uint32(item))

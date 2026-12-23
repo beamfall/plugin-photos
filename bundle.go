@@ -56,6 +56,14 @@ func Bundle() sdk.Bundle {
 		// recorded for photo viewing; the no-resume posture here is the
 		// declarative half (resume is a property, not a class convention).
 		Engagement: sdk.Engagement{ResumeMedia: boolPtr(false)},
+		MediaSubtitle: []sdk.LocaleString{
+			{"en": "{camera-model}", "fr": "{camera-model}"},
+			{"en": "{lens-model}", "fr": "{lens-model}"},
+			{"en": "{focal-length}mm", "fr": "{focal-length} mm"},
+			{"en": "f/{f-number}", "fr": "f/{f-number}"},
+			{"en": "{exposure-time}s", "fr": "{exposure-time} s"},
+			{"en": "ISO {iso}", "fr": "ISO {iso}"},
+		},
 		// The generic image facts the "exif" hook produces (capture_date, camera_make/model, width, height, orientation, place)
 		// are the Fields-payload keys the hook writes for core's scan layer to
 		// consume — snake_case, distinct from the kebab-case FieldSpec.Name
@@ -74,6 +82,18 @@ func Bundle() sdk.Bundle {
 				Label: sdk.LocaleString{"en": "Camera Make", "fr": "Marque de l'appareil"}},
 			{Name: "camera-model", Type: "text", Searchable: true,
 				Label: sdk.LocaleString{"en": "Camera Model", "fr": "Modèle de l'appareil"}},
+			{Name: "lens-model", Type: "text", Searchable: true,
+				Label: sdk.LocaleString{"en": "Lens", "fr": "Objectif"}},
+			{Name: "focal-length", Type: "number",
+				Label: sdk.LocaleString{"en": "Focal Length", "fr": "Focale"}},
+			{Name: "f-number", Type: "number",
+				Label: sdk.LocaleString{"en": "Aperture", "fr": "Ouverture"}},
+			{Name: "exposure-time", Type: "text",
+				Label: sdk.LocaleString{"en": "Shutter Speed", "fr": "Vitesse d'obturation"}},
+			{Name: "iso", Type: "number",
+				Label: sdk.LocaleString{"en": "ISO", "fr": "ISO"}},
+			{Name: "subsec-time-original", Type: "text",
+				Label: sdk.LocaleString{"en": "Sub-second Time", "fr": "Fraction de seconde"}},
 			{Name: "album", Type: "text", Searchable: true,
 				Label: sdk.LocaleString{"en": "Album", "fr": "Album"}},
 			{Name: "width", Type: "number",

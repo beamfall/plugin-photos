@@ -130,3 +130,63 @@ func TestHEIFItemExtentRejectsZeroWidthExtents(t *testing.T) {
 		t.Fatal("zero-width extents accepted")
 	}
 }
+
+// TestReadHEICMetaAfterMdat verifies that a HEIC or AVIF file whose meta box
+// is placed after a multi-megabyte mdat box is still decoded via bounded
+// io.ReadSeeker box-header seeking.
+func TestReadHEICMetaAfterMdat(t *testing.T) {
+	be := binary.BigEndian
+	exifTIFF := heicTIFF()
+	item := be.AppendUint32(nil, 6)
+	item = append(item, "Exif\x00\x00"...)
+	item = append(item, exifTIFF...)
+
+	// Place a > 1 MiB mdat before meta, with the Exif item at the end of mdat
+	// (also past the 1 MiB prefix cap).
+	padLen := maxContainerMetadataBytes + 4096
+	mdatBody := make([]byte, padLen+len(item))
+	copy(mdatBody[padLen:], item)
+
+	for _, brand := range []string{"heic", "avif"} {
+		t.Run(brand, func(t *testing.T) {
+			ftyp := isoBox("ftyp", []byte(brand), []byte{0, 0, 0, 0}, []byte("mif1"+brand))
+			mdat := isoBox("mdat", mdatBody)
+			exifOffset := uint32(len(ftyp) + 8 + padLen)
+
+			infe := func(id uint32, typ string) []byte {
+				body := be.AppendUint16(nil, uint16(id))
+				body = be.AppendUint16(body, 0)
+				body = append(body, typ...)
+				body = append(body, 0)
+				return fullBox("infe", 2, body)
+			}
+			iinf := fullBox("iinf", 0, be.AppendUint16(nil, 2), infe(1, "hvc1"), infe(2, "Exif"))
+
+			ilocBody := []byte{0x44, 0x00}
+			ilocBody = be.AppendUint16(ilocBody, 1)
+			ilocBody = be.AppendUint16(ilocBody, 2)
+			ilocBody = be.AppendUint16(ilocBody, 0)
+			ilocBody = be.AppendUint16(ilocBody, 1)
+			ilocBody = be.AppendUint32(ilocBody, exifOffset)
+			ilocBody = be.AppendUint32(ilocBody, uint32(len(item)))
+			iloc := fullBox("iloc", 0, ilocBody)
+
+			meta := isoBox("meta", []byte{0, 0, 0, 0}, iinf, iloc)
+			fileBytes := bytes.Join([][]byte{ftyp, mdat, meta}, nil)
+
+			md, err := Read(bytes.NewReader(fileBytes))
+			if err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			if !md.CaptureTime.Equal(rawCaptureTime) {
+				t.Errorf("capture = %v, want %v", md.CaptureTime, rawCaptureTime)
+			}
+			if md.CameraMake != "Apple" || md.Orientation != 6 {
+				t.Errorf("make %q orientation %d, want Apple 6", md.CameraMake, md.Orientation)
+			}
+			if !md.HasGPS {
+				t.Errorf("HasGPS = false, want true")
+			}
+		})
+	}
+}

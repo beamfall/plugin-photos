@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/beamfall/plugin-photos/internal/exif"
 )
 
 func writeJPEGFixture(t *testing.T) string {
@@ -349,5 +351,82 @@ func TestAlbumTitleForPathCleansTrailingSlash(t *testing.T) {
 	path := filepath.Join(root, "Paris Trip", "photo.jpg") + string(filepath.Separator)
 	if got := albumTitleForPath(root, path); got != "Paris Trip" {
 		t.Fatalf("albumTitleForPath = %q, want Paris Trip", got)
+	}
+}
+
+func TestAlbumTitleForPathDisambiguatesNested(t *testing.T) {
+	root := t.TempDir()
+	if got := albumTitleForPath(root, filepath.Join(root, "2023", "Day 1", "a.jpg")); got != "2023/Day 1" {
+		t.Errorf("2023 nested = %q, want 2023/Day 1", got)
+	}
+	if got := albumTitleForPath(root, filepath.Join(root, "2024", "Day 1", "b.jpg")); got != "2024/Day 1" {
+		t.Errorf("2024 nested = %q, want 2024/Day 1", got)
+	}
+	if got := albumTitleForPath(root, filepath.Join(root, "root.jpg")); got != "" {
+		t.Errorf("root-level file = %q, want empty", got)
+	}
+	if got := albumTitleForPath("", filepath.Join(root, "Day 1", "a.jpg")); got != "Day 1" {
+		t.Errorf("empty root = %q, want Day 1", got)
+	}
+}
+
+func TestBurstSortOrderSubSecAndFilename(t *testing.T) {
+	e := New()
+	root := t.TempDir()
+	base := time.Date(2024, 6, 15, 10, 20, 30, 0, time.UTC)
+
+	t1 := base.Add(100 * time.Millisecond)
+	t2 := base.Add(500 * time.Millisecond)
+	e1 := e.entitiesFromEXIF(root, filepath.Join(root, "Burst", "IMG_0002.JPG"), "", t1)
+	e2 := e.entitiesFromEXIF(root, filepath.Join(root, "Burst", "IMG_0001.JPG"), "", t2)
+	if *e1[0].SortOrder >= *e2[0].SortOrder {
+		t.Errorf("sub-second order: %d >= %d, want <", *e1[0].SortOrder, *e2[0].SortOrder)
+	}
+
+	// Same timestamp: filename tie-breaker orders IMG_0001 before IMG_0002,
+	// and burst_a before burst_b.
+	s1 := e.entitiesFromEXIF(root, filepath.Join(root, "Burst", "IMG_0001.JPG"), "", base)
+	s2 := e.entitiesFromEXIF(root, filepath.Join(root, "Burst", "IMG_0002.JPG"), "", base)
+	if *s1[0].SortOrder >= *s2[0].SortOrder {
+		t.Errorf("numeric filename tie-breaker: %d >= %d, want <", *s1[0].SortOrder, *s2[0].SortOrder)
+	}
+
+	a1 := e.entitiesFromEXIF(root, filepath.Join(root, "Burst", "burst_a.jpg"), "", base)
+	a2 := e.entitiesFromEXIF(root, filepath.Join(root, "Burst", "burst_b.jpg"), "", base)
+	if *a1[0].SortOrder >= *a2[0].SortOrder {
+		t.Errorf("alpha filename tie-breaker: %d >= %d, want <", *a1[0].SortOrder, *a2[0].SortOrder)
+	}
+}
+
+func TestFieldsFromEXIFExposureAndLens(t *testing.T) {
+	e := New()
+	fields := e.fieldsFromEXIF(exif.Metadata{
+		CameraMake:         "Sony",
+		CameraModel:        "ILCE-7M4",
+		LensModel:          "FE 50mm F1.8",
+		FocalLength:        50,
+		FNumber:            1.8,
+		ExposureTime:       "1/250",
+		ISO:                400,
+		SubSecTimeOriginal: "250",
+	}, "", time.Date(2024, 6, 15, 10, 20, 30, 250_000_000, time.UTC))
+
+	if fields["lens_model"] != "FE 50mm F1.8" {
+		t.Errorf("lens_model = %v", fields["lens_model"])
+	}
+	if fields["focal_length"] != float64(50) {
+		t.Errorf("focal_length = %v", fields["focal_length"])
+	}
+	if fields["f_number"] != 1.8 {
+		t.Errorf("f_number = %v", fields["f_number"])
+	}
+	if fields["exposure_time"] != "1/250" {
+		t.Errorf("exposure_time = %v", fields["exposure_time"])
+	}
+	if fields["iso"] != 400 {
+		t.Errorf("iso = %v", fields["iso"])
+	}
+	if fields["subsec_time_original"] != "250" {
+		t.Errorf("subsec_time_original = %v", fields["subsec_time_original"])
 	}
 }

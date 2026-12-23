@@ -25,7 +25,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -74,6 +76,21 @@ type Metadata struct {
 	// tag 0x0011): the id an iPhone writes into both halves of a Live Photo.
 	// Empty when absent or when the MakerNote is not Apple's.
 	ContentIdentifier string
+	// LensModel is EXIF LensModel (tag 0xA434), trimmed of trailing NULs.
+	LensModel string
+	// FocalLength is EXIF FocalLength (tag 0x920A) in millimetres. Zero when absent.
+	FocalLength float64
+	// FNumber is EXIF FNumber (tag 0x829D), e.g. 2.8. Zero when absent.
+	FNumber float64
+	// ExposureTime is EXIF ExposureTime (tag 0x829A) formatted for display
+	// (e.g. "1/250", "2", "0.5"). Empty when absent.
+	ExposureTime string
+	// ISO is EXIF ISOSpeedRatings / PhotographicSensitivity (tag 0x8827). Zero when absent.
+	ISO int
+	// SubSecTimeOriginal is EXIF SubSecTimeOriginal (tag 0x9291), the raw
+	// fractional-second digits. When present alongside DateTimeOriginal, it
+	// also populates CaptureTime's sub-second nanoseconds.
+	SubSecTimeOriginal string
 }
 
 // maxExifSegment caps the APP1 payload this reader will buffer. The JPEG APP1
@@ -97,18 +114,25 @@ func ReadFile(path string) (Metadata, error) {
 // ReadFileContext is ReadFile with cancellation checked throughout the marker
 // scan so an abandoned import does not continue walking a hostile JPEG header.
 func ReadFileContext(ctx context.Context, path string) (Metadata, error) {
+	md, _, err := ReadAllFileContext(ctx, path)
+	return md, err
+}
+
+// ReadAllFileContext reads both EXIF metadata and embedded JPEG curation
+// segments (XMP, Photoshop/IPTC) in a single pass over the file at path.
+func ReadAllFileContext(ctx context.Context, path string) (Metadata, Embedded, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return Metadata{}, err
+		return Metadata{}, Embedded{}, err
 	}
 	defer func() { _ = f.Close() }()
-	metadata, err := ReadContext(ctx, f)
+	md, emb, err := ReadAllContext(ctx, f)
 	if errors.Is(err, errMarkerScanLimit) {
 		// The scan stayed within its budget, but found no usable EXIF.
 		// Allow the file-based caller to fall back to its modification time.
-		return Metadata{}, ctx.Err()
+		return Metadata{}, Embedded{}, ctx.Err()
 	}
-	return metadata, err
+	return md, emb, err
 }
 
 // Read reads EXIF metadata from an open reader positioned at the start of an
@@ -129,6 +153,13 @@ func ReadContext(ctx context.Context, r io.Reader) (Metadata, error) {
 	if err != nil {
 		return Metadata{}, err
 	}
+	if isHEIF(head) {
+		if rs, ok := r.(io.ReadSeeker); ok {
+			if base, err := rs.Seek(-int64(len(head)), io.SeekCurrent); err == nil {
+				return readHEIFSeeker(ctx, rs, base)
+			}
+		}
+	}
 	if parse := containerParser(head); parse != nil {
 		return readContainer(ctx, stream, parse)
 	}
@@ -140,6 +171,52 @@ func ReadContext(ctx context.Context, r io.Reader) (Metadata, error) {
 		return Metadata{}, err
 	}
 	return parseExif(payload), nil
+}
+
+// ReadAllContext reads both EXIF metadata and embedded JPEG curation segments
+// (XMP, Photoshop/IPTC) in a single pass over r. Non-JPEG containers return
+// zero Embedded.
+func ReadAllContext(ctx context.Context, r io.Reader) (Metadata, Embedded, error) {
+	if err := ctx.Err(); err != nil {
+		return Metadata{}, Embedded{}, err
+	}
+	head, stream, err := peekSignature(r)
+	if err != nil {
+		return Metadata{}, Embedded{}, err
+	}
+	if isHEIF(head) {
+		if rs, ok := r.(io.ReadSeeker); ok {
+			if base, err := rs.Seek(-int64(len(head)), io.SeekCurrent); err == nil {
+				md, err := readHEIFSeeker(ctx, rs, base)
+				return md, Embedded{}, err
+			}
+		}
+	}
+	if parse := containerParser(head); parse != nil {
+		md, err := readContainer(ctx, stream, parse)
+		return md, Embedded{}, err
+	}
+	var exifPayload []byte
+	var emb Embedded
+	err = scanJPEGSegments(ctx, stream, func(marker byte) bool { return marker == 0xE1 || marker == 0xED }, func(marker byte, body []byte) bool {
+		switch marker {
+		case 0xE1:
+			if exifPayload == nil && bytes.HasPrefix(body, exifIdentifier) {
+				exifPayload = body[len(exifIdentifier):]
+			} else if emb.XMP == nil && bytes.HasPrefix(body, xmpIdentifier) {
+				emb.XMP = body[len(xmpIdentifier):]
+			}
+		case 0xED:
+			if emb.Photoshop == nil && bytes.HasPrefix(body, photoshopIdentifier) {
+				emb.Photoshop = body
+			}
+		}
+		return exifPayload != nil && emb.XMP != nil && emb.Photoshop != nil
+	})
+	if err != nil && !errors.Is(err, errNoExif) {
+		return Metadata{}, Embedded{}, err
+	}
+	return parseExif(exifPayload), emb, nil
 }
 
 var (
@@ -266,13 +343,19 @@ const (
 	tagMake               = 0x010F
 	tagModel              = 0x0110
 	tagOrientation        = 0x0112
+	tagExposureTime       = 0x829A
+	tagFNumber            = 0x829D
 	tagExifIFDPointer     = 0x8769
+	tagISOSpeedRatings    = 0x8827
 	tagGPSIFDPointer      = 0x8825
 	tagDateTimeOriginal   = 0x9003
 	tagOffsetTimeOriginal = 0x9011
+	tagFocalLength        = 0x920A
 	tagMakerNote          = 0x927C
+	tagSubSecTimeOriginal = 0x9291
 	tagPixelXDimension    = 0xA002
 	tagPixelYDimension    = 0xA003
+	tagLensModel          = 0xA434
 
 	gpsTagLatitudeRef  = 0x0001
 	gpsTagLatitude     = 0x0002
@@ -360,6 +443,7 @@ func readIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) (exifIF
 	// or after the timestamp's (IFD0 before the Exif sub-IFD); in practice both
 	// tags are Exif-sub-IFD tags, so one walk sees both.
 	var offsetOriginal string
+	var subSecOriginal string
 	for i := 0; i < count; i++ {
 		if entry+12 > len(tiff) {
 			break
@@ -379,6 +463,24 @@ func readIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) (exifIF
 			if v, ok := shortValue(bo, typ, valueField); ok && v >= 1 && v <= 8 {
 				md.Orientation = int(v)
 			}
+		case tagExposureTime:
+			if num, den, ok := rationalValue(tiff, bo, typ, comps, valueField); ok {
+				md.ExposureTime = formatExposureTime(num, den)
+			}
+		case tagFNumber:
+			if num, den, ok := rationalValue(tiff, bo, typ, comps, valueField); ok {
+				md.FNumber = float64(num) / float64(den)
+			}
+		case tagISOSpeedRatings:
+			if v, ok := longOrShort(bo, typ, valueField); ok {
+				md.ISO = int(v)
+			}
+		case tagFocalLength:
+			if num, den, ok := rationalValue(tiff, bo, typ, comps, valueField); ok {
+				md.FocalLength = float64(num) / float64(den)
+			}
+		case tagLensModel:
+			md.LensModel = asciiValue(tiff, bo, typ, comps, valueField)
 		case tagPixelXDimension:
 			if v, ok := longOrShort(bo, typ, valueField); ok {
 				md.Width = int(v)
@@ -391,6 +493,8 @@ func readIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) (exifIF
 			md.CaptureTime = parseExifTime(asciiValue(tiff, bo, typ, comps, valueField))
 		case tagOffsetTimeOriginal:
 			offsetOriginal = asciiValue(tiff, bo, typ, comps, valueField)
+		case tagSubSecTimeOriginal:
+			subSecOriginal = asciiValue(tiff, bo, typ, comps, valueField)
 		case tagExifIFDPointer:
 			exifIFD = int(bo.Uint32(valueField))
 		case tagGPSIFDPointer:
@@ -402,8 +506,81 @@ func readIFD(tiff []byte, bo binary.ByteOrder, offset int, md *Metadata) (exifIF
 		}
 		entry += 12
 	}
+	applySubSecOriginal(md, subSecOriginal)
 	applyOffsetOriginal(md, offsetOriginal)
 	return exifIFD, gpsIFD
+}
+
+func applySubSecOriginal(md *Metadata, subsec string) {
+	if subsec == "" {
+		return
+	}
+	md.SubSecTimeOriginal = subsec
+	if md.CaptureTime.IsZero() {
+		return
+	}
+	nsec, ok := parseSubSecNanos(subsec)
+	if !ok {
+		return
+	}
+	md.CaptureTime = time.Date(
+		md.CaptureTime.Year(), md.CaptureTime.Month(), md.CaptureTime.Day(),
+		md.CaptureTime.Hour(), md.CaptureTime.Minute(), md.CaptureTime.Second(),
+		nsec, md.CaptureTime.Location(),
+	)
+}
+
+func parseSubSecNanos(s string) (int, bool) {
+	if len(s) == 0 {
+		return 0, false
+	}
+	var nsec int
+	scale := 100_000_000
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+		if scale > 0 {
+			nsec += int(s[i]-'0') * scale
+			scale /= 10
+		}
+	}
+	return nsec, true
+}
+
+func rationalValue(tiff []byte, bo binary.ByteOrder, typ uint16, comps int, valueField []byte) (num, den uint32, ok bool) {
+	if typ != typeRational || comps < 1 {
+		return 0, 0, false
+	}
+	off := int(bo.Uint32(valueField))
+	if off < 0 || off > len(tiff)-8 {
+		return 0, 0, false
+	}
+	num = bo.Uint32(tiff[off : off+4])
+	den = bo.Uint32(tiff[off+4 : off+8])
+	if den == 0 {
+		return 0, 0, false
+	}
+	return num, den, true
+}
+
+func formatExposureTime(num, den uint32) string {
+	if num == 0 || den == 0 {
+		return ""
+	}
+	if num >= den {
+		if num%den == 0 {
+			return strconv.FormatUint(uint64(num/den), 10)
+		}
+		return strconv.FormatFloat(float64(num)/float64(den), 'f', 1, 64)
+	}
+	if den%num == 0 {
+		return "1/" + strconv.FormatUint(uint64(den/num), 10)
+	}
+	if recip := float64(den) / float64(num); recip >= 2 {
+		return "1/" + strconv.FormatInt(int64(math.Round(recip)), 10)
+	}
+	return strconv.FormatFloat(float64(num)/float64(den), 'f', 2, 64)
 }
 
 // applyOffsetOriginal re-anchors a UTC-wall-clock CaptureTime onto the explicit
