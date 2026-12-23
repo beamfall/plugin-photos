@@ -407,16 +407,33 @@ func TestCompactAlbumSortOrder(t *testing.T) {
 	keys := []int{
 		compactAlbumSortOrder(time.Date(2017, 12, 31, 23, 59, 59, 0, time.UTC), "z.jpg"),
 		compactAlbumSortOrder(time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC), "a.jpg"),
-		compactAlbumSortOrder(base.Add(100*time.Millisecond), "IMG_0001.jpg"),
+		compactAlbumSortOrder(base, "IMG_0001.jpg"),
+		compactAlbumSortOrder(base, "IMG_0002.jpg"),
+		compactAlbumSortOrder(base, "IMG_0003.jpg"),
 		compactAlbumSortOrder(base.Add(100*time.Millisecond), "IMG_0002.jpg"),
-		compactAlbumSortOrder(base.Add(500*time.Millisecond), "burst_a.jpg"),
-		compactAlbumSortOrder(base.Add(500*time.Millisecond), "burst_b.jpg"),
+		compactAlbumSortOrder(base.Add(400*time.Millisecond), "IMG_0001.jpg"),
+		compactAlbumSortOrder(base.Add(500*time.Millisecond), "burst_z.jpg"),
+		compactAlbumSortOrder(base.Add(time.Second-time.Nanosecond), "burst_a.jpg"),
+		compactAlbumSortOrder(base.Add(time.Second), "burst_a.jpg"),
+		compactAlbumSortOrder(base.Add(time.Second), "burst_b.jpg"),
 		compactAlbumSortOrder(time.Date(2033, 12, 31, 23, 59, 59, 999999999, time.UTC), "z.jpg"),
 		compactAlbumSortOrder(time.Date(2034, 1, 1, 0, 0, 0, 0, time.UTC), "a.jpg"),
 	}
 	for i := 1; i < len(keys); i++ {
 		if keys[i-1] >= keys[i] {
 			t.Fatalf("compact album keys out of order: %v", keys)
+		}
+	}
+}
+
+func TestCompactAlbumSortOrderFractionalTies(t *testing.T) {
+	base := time.Date(2024, 6, 15, 10, 20, 30, 0, time.UTC)
+	for i := range 4 {
+		start := base.Add(time.Duration(i) * 250 * time.Millisecond)
+		first := compactAlbumSortOrder(start.Add(time.Nanosecond), "IMG_0003.jpg")
+		last := compactAlbumSortOrder(start.Add(250*time.Millisecond-time.Nanosecond), "IMG_0000.jpg")
+		if first != last {
+			t.Errorf("quarter %d: fractional keys depend on filename: %d vs %d", i, first, last)
 		}
 	}
 }

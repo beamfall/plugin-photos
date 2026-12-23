@@ -299,9 +299,10 @@ func albumSortOrder(captureTime time.Time, filename string) int {
 }
 
 // Core's 32-bit int cannot encode milliseconds and a full filename rank.
-// Reserve eight slots per second in 2018–2033: two half-seconds, each
-// with four suffix ranks. Outside that window use minute resolution to
-// keep older and newer photos chronological without wrapping the key.
+// In 2018–2033, slots 0–3 rank filenames only at exact whole seconds.
+// Slots 4–7 group fractional times by quarter-second. Photos in the same
+// group tie so filename order can never reverse capture time. Outside
+// that window use minute resolution to avoid wrapping the key.
 func compactAlbumSortOrder(capture time.Time, filename string) int {
 	const start = 1514764800 // 2018-01-01 UTC
 	const end = 2019686400   // 2034-01-01 UTC
@@ -316,12 +317,16 @@ func compactAlbumSortOrder(capture time.Time, filename string) int {
 	if sec >= end {
 		return int(min(int64(math.MaxInt32), high+(sec-end)/60))
 	}
+	base := int(low + (sec-start)*8)
+	if ns := capture.Nanosecond(); ns != 0 {
+		return base + 4 + ns/250_000_000
+	}
 	rank := filenameTieBreaker(filename)
 	stem := strings.ToLower(strings.TrimSuffix(filename, filepath.Ext(filename)))
 	if n := len(stem); n > 0 && stem[n-1] >= 'a' && stem[n-1] <= 'z' {
 		rank = int(stem[n-1] - 'a')
 	}
-	return int(low+(sec-start)*8) + capture.Nanosecond()/500_000_000*4 + min(rank, 3)
+	return base + min(rank, 3)
 }
 
 func filenameTieBreaker(name string) int {
