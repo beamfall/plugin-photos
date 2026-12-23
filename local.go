@@ -108,6 +108,10 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		implied["media.class"] = "photo"
 	}
 	cur.addImpliedFields(implied)
+	if md.HasGPS {
+		implied["media.latitude"] = strconv.FormatFloat(md.Latitude, 'f', 6, 64)
+		implied["media.longitude"] = strconv.FormatFloat(md.Longitude, 'f', 6, 64)
+	}
 	if embedded := embeddedCaptureTime(md, cur); !embedded.IsZero() {
 		implied["media.capture-time"] = embedded.Format(time.RFC3339)
 	}

@@ -115,6 +115,15 @@ func (c curation) addImpliedFields(implied map[string]string) {
 			break
 		}
 	}
+	if c.sidecar.MotionPhoto || c.xmp.MotionPhoto {
+		implied["media.motion-photo"] = "true"
+	}
+	for _, proj := range []string{c.sidecar.ProjectionType, c.xmp.ProjectionType} {
+		if proj != "" {
+			implied["media.projection-type"] = proj
+			break
+		}
+	}
 }
 
 // filenameDatePatterns match the camera and phone names that embed a capture

@@ -235,3 +235,40 @@ func TestSidecarOutranksQuickTime(t *testing.T) {
 	writeFile(t, path+".xmp", sidecarFixture(t))
 	assertCapture(t, extractAt(t, videoMediaClass, path), time.Date(2023, 7, 4, 16, 30, 0, 0, time.UTC), CaptureSourceSidecar)
 }
+
+func TestMotionPhotoGPanoAndGPSImpliedFields(t *testing.T) {
+	// Embedded XMP with MotionPhoto + GPano ProjectionType
+	xmpPacket := append([]byte("http://ns.adobe.com/xap/1.0/\x00"),
+		`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">`+
+			`<rdf:Description xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" `+
+			`GCamera:MotionPhoto="1" GPano:ProjectionType="equirectangular"/>`+
+			`</rdf:RDF></x:xmpmeta>`...)
+	jpeg := []byte{0xFF, 0xD8}
+	jpeg = append(jpeg, jpegSegment(0xE0, []byte("JFIF\x00\x01\x01"))...)
+	jpeg = append(jpeg, jpegSegment(0xE1, xmpPacket)...)
+	jpeg = append(jpeg, 0xFF, 0xD9)
+	path := writeFile(t, filepath.Join(t.TempDir(), "pano_motion.jpg"), jpeg)
+	got := extractAt(t, imageMediaClass, path)
+	if got.ImpliedMediaFields["media.motion-photo"] != "true" {
+		t.Errorf("media.motion-photo = %q, want %q", got.ImpliedMediaFields["media.motion-photo"], "true")
+	}
+	if got.ImpliedMediaFields["media.projection-type"] != "equirectangular" {
+		t.Errorf("media.projection-type = %q, want %q", got.ImpliedMediaFields["media.projection-type"], "equirectangular")
+	}
+	if _, ok := got.ImpliedMediaFields["media.latitude"]; ok {
+		t.Errorf("unexpected media.latitude on non-GPS fixture")
+	}
+
+	// GPS fixture emits latitude and longitude
+	gpsPath := writeJPEGFixture(t)
+	gpsGot := extractAt(t, imageMediaClass, gpsPath)
+	if gpsGot.ImpliedMediaFields["media.latitude"] == "" {
+		t.Error("media.latitude missing on GPS fixture")
+	}
+	if gpsGot.ImpliedMediaFields["media.longitude"] == "" {
+		t.Error("media.longitude missing on GPS fixture")
+	}
+	if _, ok := gpsGot.ImpliedMediaFields["media.motion-photo"]; ok {
+		t.Error("unexpected media.motion-photo on non-motion fixture")
+	}
+}

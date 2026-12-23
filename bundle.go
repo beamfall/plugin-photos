@@ -116,6 +116,14 @@ func Bundle() sdk.Bundle {
 			// xmp:Rating 1–5 as text: implied local fields are stored as text.
 			{Name: "rating", Type: "text", Filterable: true,
 				Label: sdk.LocaleString{"en": "Rating", "fr": "Note"}},
+			{Name: "motion-photo", Type: "text", Filterable: true,
+				Label: sdk.LocaleString{"en": "Motion Photo", "fr": "Photo animée"}},
+			{Name: "projection-type", Type: "text", Filterable: true,
+				Label: sdk.LocaleString{"en": "Projection Type", "fr": "Type de projection"}},
+			{Name: "latitude", Type: "text",
+				Label: sdk.LocaleString{"en": "Latitude", "fr": "Latitude"}},
+			{Name: "longitude", Type: "text",
+				Label: sdk.LocaleString{"en": "Longitude", "fr": "Longitude"}},
 			// Records the .xmp sidecar Core last applied at the locked local tier.
 			{Name: SidecarSignatureField, Type: "text",
 				Label: sdk.LocaleString{"en": "Sidecar Signature", "fr": "Signature du fichier annexe"}},
