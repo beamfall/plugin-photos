@@ -193,6 +193,28 @@ func Bundle() sdk.Bundle {
 				Source:      sdk.SourceSpec{Kind: "recently-added"},
 			},
 		}}},
+		HomeRows: []sdk.HomeRowSpec{
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "recently-added",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "Recently Added", "fr": "Ajouts récents"},
+					ArtworkSlot: "thumb",
+					Source:      sdk.SourceSpec{Kind: "recently-added"},
+				},
+				Suggested: true,
+			},
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "on-this-day",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "On This Day", "fr": "Ce jour-là"},
+					ArtworkSlot: "thumb",
+					Source:      sdk.SourceSpec{Kind: "on-this-day"},
+				},
+				Suggested: true,
+			},
+		},
 		Importers: []sdk.ImporterSpec{
 			{
 				ID:          ImmichImporterID,

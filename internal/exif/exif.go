@@ -160,6 +160,12 @@ func ReadContext(ctx context.Context, r io.Reader) (Metadata, error) {
 			}
 		}
 	}
+	if isPNG(head) {
+		return readPNG(ctx, stream)
+	}
+	if isWebP(head) {
+		return readWebP(ctx, stream)
+	}
 	if parse := containerParser(head); parse != nil {
 		return readContainer(ctx, stream, parse)
 	}
@@ -191,6 +197,14 @@ func ReadAllContext(ctx context.Context, r io.Reader) (Metadata, Embedded, error
 				return md, Embedded{}, err
 			}
 		}
+	}
+	if isPNG(head) {
+		md, err := readPNG(ctx, stream)
+		return md, Embedded{}, err
+	}
+	if isWebP(head) {
+		md, err := readWebP(ctx, stream)
+		return md, Embedded{}, err
 	}
 	if parse := containerParser(head); parse != nil {
 		md, err := readContainer(ctx, stream, parse)
