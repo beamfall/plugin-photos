@@ -100,3 +100,33 @@ func TestReadAllContextSinglePass(t *testing.T) {
 		t.Errorf("ReadAllFileContext = %+v, %+v", md2, emb2)
 	}
 }
+
+func TestReadAllContextReturnsCollectedOnScanLimit(t *testing.T) {
+	tiff := buildTIFFWithSubIFDs([]tiffEntry{
+		{tag: tagMake, typ: typeASCII, count: 6, extEnd: ascii("Canon")},
+	}, nil, nil)
+	var jpeg bytes.Buffer
+	jpeg.Write([]byte{0xFF, 0xD8})
+	jpeg.Write(segment(0xE1, append([]byte("Exif\x00\x00"), tiff...)))
+	jpeg.Write(segment(0xE1, append(append([]byte{}, xmpIdentifier...), "<x/>"...)))
+	// Push past maxJPEGMetadataBytes with APP0 padding before any Photoshop segment.
+	padBody := make([]byte, 0xFFFF-2)
+	for jpeg.Len() <= maxJPEGMetadataBytes {
+		jpeg.Write([]byte{0xFF, 0xE0, 0xFF, 0xFF})
+		jpeg.Write(padBody)
+	}
+
+	md, emb, err := ReadAllContext(context.Background(), bytes.NewReader(jpeg.Bytes()))
+	if err != nil {
+		t.Fatalf("ReadAllContext: %v", err)
+	}
+	if md.CameraMake != "Canon" {
+		t.Errorf("CameraMake = %q, want Canon", md.CameraMake)
+	}
+	if string(emb.XMP) != "<x/>" {
+		t.Errorf("XMP = %q, want <x/>", emb.XMP)
+	}
+	if len(emb.Photoshop) != 0 {
+		t.Errorf("Photoshop = %q, want empty", emb.Photoshop)
+	}
+}

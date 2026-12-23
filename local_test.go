@@ -398,6 +398,15 @@ func TestBurstSortOrderSubSecAndFilename(t *testing.T) {
 	}
 }
 
+func TestAlbumSortOrderRangeSafe(t *testing.T) {
+	early := albumSortOrder(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), "a.jpg")
+	normal := albumSortOrder(time.Date(2024, 6, 15, 10, 20, 30, 0, time.UTC), "a.jpg")
+	late := albumSortOrder(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "a.jpg")
+	if !(early < normal && normal < late) {
+		t.Errorf("albumSortOrder extreme dates out of order: early=%d normal=%d late=%d", early, normal, late)
+	}
+}
+
 func TestFieldsFromEXIFExposureAndLens(t *testing.T) {
 	e := New()
 	fields := e.fieldsFromEXIF(exif.Metadata{

@@ -161,10 +161,10 @@ func ReadContext(ctx context.Context, r io.Reader) (Metadata, error) {
 		}
 	}
 	if isPNG(head) {
-		return readPNG(ctx, stream)
+		return readPNG(ctx, seekerOrStream(r, head, stream))
 	}
 	if isWebP(head) {
-		return readWebP(ctx, stream)
+		return readWebP(ctx, seekerOrStream(r, head, stream))
 	}
 	if parse := containerParser(head); parse != nil {
 		return readContainer(ctx, stream, parse)
@@ -199,11 +199,11 @@ func ReadAllContext(ctx context.Context, r io.Reader) (Metadata, Embedded, error
 		}
 	}
 	if isPNG(head) {
-		md, err := readPNG(ctx, stream)
+		md, err := readPNG(ctx, seekerOrStream(r, head, stream))
 		return md, Embedded{}, err
 	}
 	if isWebP(head) {
-		md, err := readWebP(ctx, stream)
+		md, err := readWebP(ctx, seekerOrStream(r, head, stream))
 		return md, Embedded{}, err
 	}
 	if parse := containerParser(head); parse != nil {
@@ -227,7 +227,7 @@ func ReadAllContext(ctx context.Context, r io.Reader) (Metadata, Embedded, error
 		}
 		return exifPayload != nil && emb.XMP != nil && emb.Photoshop != nil
 	})
-	if err != nil && !errors.Is(err, errNoExif) {
+	if err != nil && !errors.Is(err, errNoExif) && !errors.Is(err, errMarkerScanLimit) {
 		return Metadata{}, Embedded{}, err
 	}
 	return parseExif(exifPayload), emb, nil
@@ -881,7 +881,12 @@ func parseGPSDateTime(date string, hour, min, sec int) (time.Time, bool) {
 }
 
 func captureTimeWithGPSOffset(captureUTCWall, gpsUTC time.Time) (time.Time, bool) {
-	offset := int(captureUTCWall.Sub(gpsUTC).Seconds())
+	// Derive the timezone offset from whole-second values so sub-second
+	// fractions (e.g. SubSecTimeOriginal) do not truncate negative offsets
+	// one second toward zero.
+	wholeCapture := captureUTCWall.Truncate(time.Second)
+	wholeGPS := gpsUTC.Truncate(time.Second)
+	offset := int(wholeCapture.Sub(wholeGPS).Seconds())
 	const maxZoneOffset = 14 * 60 * 60
 	if offset < -maxZoneOffset || offset > maxZoneOffset {
 		return time.Time{}, false

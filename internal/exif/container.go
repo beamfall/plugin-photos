@@ -64,17 +64,34 @@ func readChunkPayload(ctx context.Context, cr io.Reader, size uint32) ([]byte, e
 	return payload, nil
 }
 
-func skipChunkBytes(ctx context.Context, cr io.Reader, n int64) error {
+func skipChunkBytes(ctx context.Context, r io.Reader, n int64) error {
 	if n <= 0 {
 		return nil
 	}
-	if _, err := io.CopyN(io.Discard, cr, n); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s, ok := r.(io.Seeker); ok {
+		if _, err := s.Seek(n, io.SeekCurrent); err == nil {
+			return nil
+		}
+	}
+	if _, err := io.CopyN(io.Discard, ctxReader{ctx: ctx, r: r}, n); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
 		return err
 	}
 	return nil
+}
+
+func seekerOrStream(r io.Reader, head []byte, stream io.Reader) io.Reader {
+	if rs, ok := r.(io.ReadSeeker); ok {
+		if _, err := rs.Seek(-int64(len(head)), io.SeekCurrent); err == nil {
+			return rs
+		}
+	}
+	return stream
 }
 
 // readPNG scans a PNG stream's chunks for an eXIf chunk and parses its TIFF
@@ -106,7 +123,7 @@ func readPNG(ctx context.Context, r io.Reader) (Metadata, error) {
 			}
 			return parseExif(bytes.TrimPrefix(payload, exifIdentifier)), nil
 		}
-		if err := skipChunkBytes(ctx, cr, int64(length)+4); err != nil {
+		if err := skipChunkBytes(ctx, r, int64(length)+4); err != nil {
 			return Metadata{}, ctx.Err()
 		}
 	}
@@ -122,16 +139,30 @@ func readWebP(ctx context.Context, r io.Reader) (Metadata, error) {
 	if _, err := io.ReadFull(cr, hdr[:]); err != nil {
 		return Metadata{}, ctx.Err()
 	}
+	riffSize := binary.LittleEndian.Uint32(hdr[4:8])
+	if riffSize < 4 {
+		return Metadata{}, nil
+	}
+	remaining := int64(riffSize) - 4
 	var ch [8]byte
 	for range maxContainerChunks {
 		if err := ctx.Err(); err != nil {
 			return Metadata{}, err
 		}
+		if remaining < 8 {
+			return Metadata{}, nil
+		}
 		if _, err := io.ReadFull(cr, ch[:]); err != nil {
 			return Metadata{}, ctx.Err()
 		}
+		remaining -= 8
 		kind := string(ch[:4])
 		size := binary.LittleEndian.Uint32(ch[4:8])
+		padded := int64(size) + int64(size&1)
+		if padded > remaining {
+			return Metadata{}, nil
+		}
+		remaining -= padded
 		if kind == "EXIF" {
 			payload, err := readChunkPayload(ctx, cr, size)
 			if err != nil {
@@ -139,8 +170,7 @@ func readWebP(ctx context.Context, r io.Reader) (Metadata, error) {
 			}
 			return parseExif(bytes.TrimPrefix(payload, exifIdentifier)), nil
 		}
-		padded := int64(size) + int64(size&1)
-		if err := skipChunkBytes(ctx, cr, padded); err != nil {
+		if err := skipChunkBytes(ctx, r, padded); err != nil {
 			return Metadata{}, ctx.Err()
 		}
 	}

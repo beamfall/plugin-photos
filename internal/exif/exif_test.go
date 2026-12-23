@@ -775,3 +775,32 @@ func TestReadExposureLensAndSubSec(t *testing.T) {
 		}
 	}
 }
+
+func TestReadSubSecWithGPSOffset(t *testing.T) {
+	tiff := buildTIFFWithSubIFDs(
+		nil,
+		[]tiffEntry{
+			{tag: tagDateTimeOriginal, typ: typeASCII, count: 20, extEnd: ascii("2024:06:15 10:20:30")},
+			{tag: tagSubSecTimeOriginal, typ: typeASCII, count: 4, value: pad4(ascii("250"))},
+		},
+		[]tiffEntry{
+			{tag: gpsTagTimeStamp, typ: typeRational, count: 3, extEnd: rational3(15, 20, 30)},
+			{tag: gpsTagDateStamp, typ: typeASCII, count: 11, extEnd: ascii("2024:06:15")},
+		},
+	)
+	md, err := Read(bytes.NewReader(buildJPEG(tiff)))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !md.HasCaptureOffset {
+		t.Fatal("HasCaptureOffset = false, want true")
+	}
+	_, off := md.CaptureTime.Zone()
+	if off != -5*3600 {
+		t.Errorf("zone offset = %d, want %d (-05:00)", off, -5*3600)
+	}
+	wantUTC := time.Date(2024, 6, 15, 15, 20, 30, 250_000_000, time.UTC)
+	if !md.CaptureTime.UTC().Equal(wantUTC) {
+		t.Errorf("CaptureTime.UTC() = %v, want %v", md.CaptureTime.UTC(), wantUTC)
+	}
+}

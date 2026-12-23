@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -256,9 +257,7 @@ func (e *LocalExtractor) entitiesFromEXIF(root, path, place string, captureTime 
 	if album := albumTitleForPath(root, path); album != "" {
 		var sortOrder *int
 		if !captureTime.IsZero() {
-			// UnixMilli() is offset-independent with sub-second precision, and
-			// filenameTieBreaker orders burst shots sharing a timestamp.
-			order := int(captureTime.UnixMilli()*100_000) + filenameTieBreaker(filepath.Base(path))
+			order := albumSortOrder(captureTime, filepath.Base(path))
 			sortOrder = &order
 		}
 		entities = append(entities, LocalEntity{Kind: "album", Title: album, Relation: "contains", SortOrder: sortOrder})
@@ -267,6 +266,34 @@ func (e *LocalExtractor) entitiesFromEXIF(root, path, place string, captureTime 
 		entities = append(entities, LocalEntity{Kind: "location", Title: place, Relation: "located-in", Cardinality: "one"})
 	}
 	return entities
+}
+
+func albumSortOrder(captureTime time.Time, filename string) int {
+	tie := filenameTieBreaker(filename)
+	if strconv.IntSize < 64 {
+		// 32-bit int cannot hold millisecond timestamps * 100_000 without overflowing;
+		// fall back to clamped Unix seconds.
+		sec := captureTime.Unix()
+		if sec > math.MaxInt32 {
+			return math.MaxInt32
+		}
+		if sec < math.MinInt32 {
+			return math.MinInt32
+		}
+		return int(sec)
+	}
+	// UnixMilli() is offset-independent with sub-second precision, and
+	// filenameTieBreaker orders burst shots sharing a timestamp.
+	ms := captureTime.UnixMilli()
+	const maxMS = (math.MaxInt64 - 100_000) / 100_000
+	const minMS = math.MinInt64 / 100_000
+	if ms > maxMS {
+		return math.MaxInt64
+	}
+	if ms < minMS {
+		return math.MinInt64
+	}
+	return int(ms*100_000) + tie
 }
 
 func filenameTieBreaker(name string) int {
