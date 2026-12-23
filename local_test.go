@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -398,17 +399,46 @@ func TestBurstSortOrderSubSecAndFilename(t *testing.T) {
 	}
 }
 
+func TestCompactAlbumSortOrder(t *testing.T) {
+	if got := compactAlbumSortOrder(time.Unix(math.MinInt64, 0), "a.jpg"); got != math.MinInt32 {
+		t.Errorf("minimum Unix second mapped to %d, want %d", got, math.MinInt32)
+	}
+	base := time.Date(2024, 6, 15, 10, 20, 30, 0, time.UTC)
+	keys := []int{
+		compactAlbumSortOrder(time.Date(2017, 12, 31, 23, 59, 59, 0, time.UTC), "z.jpg"),
+		compactAlbumSortOrder(time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC), "a.jpg"),
+		compactAlbumSortOrder(base.Add(100*time.Millisecond), "IMG_0001.jpg"),
+		compactAlbumSortOrder(base.Add(100*time.Millisecond), "IMG_0002.jpg"),
+		compactAlbumSortOrder(base.Add(500*time.Millisecond), "burst_a.jpg"),
+		compactAlbumSortOrder(base.Add(500*time.Millisecond), "burst_b.jpg"),
+		compactAlbumSortOrder(time.Date(2033, 12, 31, 23, 59, 59, 999999999, time.UTC), "z.jpg"),
+		compactAlbumSortOrder(time.Date(2034, 1, 1, 0, 0, 0, 0, time.UTC), "a.jpg"),
+	}
+	for i := 1; i < len(keys); i++ {
+		if keys[i-1] >= keys[i] {
+			t.Fatalf("compact album keys out of order: %v", keys)
+		}
+	}
+}
+
 func TestAlbumSortOrderRangeSafe(t *testing.T) {
 	early := albumSortOrder(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), "a.jpg")
 	normal := albumSortOrder(time.Date(2024, 6, 15, 10, 20, 30, 0, time.UTC), "a.jpg")
 	late := albumSortOrder(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), "a.jpg")
-	if !(early < normal && normal < late) {
+	if early >= normal || normal >= late {
 		t.Errorf("albumSortOrder extreme dates out of order: early=%d normal=%d late=%d", early, normal, late)
+	}
+	if late != math.MaxInt {
+		t.Errorf("late sort order = %d, want %d", late, math.MaxInt)
+	}
+	if got := albumSortOrder(time.UnixMilli(-200_000_000_000_000), "a.jpg"); got != math.MinInt {
+		t.Errorf("early sort order = %d, want %d", got, math.MinInt)
 	}
 }
 
 func TestFieldsFromEXIFExposureAndLens(t *testing.T) {
 	e := New()
+	implied := map[string]string{}
 	fields := e.fieldsFromEXIF(exif.Metadata{
 		CameraMake:         "Sony",
 		CameraModel:        "ILCE-7M4",
@@ -418,7 +448,17 @@ func TestFieldsFromEXIFExposureAndLens(t *testing.T) {
 		ExposureTime:       "1/250",
 		ISO:                400,
 		SubSecTimeOriginal: "250",
-	}, "", time.Date(2024, 6, 15, 10, 20, 30, 250_000_000, time.UTC))
+	}, "", time.Date(2024, 6, 15, 10, 20, 30, 250_000_000, time.UTC), implied)
+
+	types := Bundle().MediaFieldTypes()
+	for name, want := range map[string]string{
+		"lens-model": "FE 50mm F1.8", "focal-length": "50", "f-number": "1.8",
+		"exposure-time": "1/250", "iso": "400", "subsec-time-original": "250",
+	} {
+		if got := implied["media."+name]; got != want || types[name] != "text" {
+			t.Errorf("%s = %q (%s), want %q (text)", name, got, types[name], want)
+		}
+	}
 
 	if fields["lens_model"] != "FE 50mm F1.8" {
 		t.Errorf("lens_model = %v", fields["lens_model"])

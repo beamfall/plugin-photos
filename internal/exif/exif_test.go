@@ -767,8 +767,11 @@ func TestReadExposureLensAndSubSec(t *testing.T) {
 		{2, 1, "2"},
 		{15, 10, "1.5"},
 		{1, 250, "1/250"},
-		{10, 1254, "1/125"},
-		{4, 5, "0.80"},
+		{10, 1250, "1/125"},
+		{10, 1254, "0.007974481658692184"},
+		{2, 5, "0.4"},
+		{4, 5, "0.8"},
+		{3, 10000, "0.0003"},
 	} {
 		if got := formatExposureTime(tc.num, tc.den); got != tc.want {
 			t.Errorf("formatExposureTime(%d, %d) = %q, want %q", tc.num, tc.den, got, tc.want)

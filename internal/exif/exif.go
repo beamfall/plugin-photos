@@ -25,7 +25,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"math"
 	"os"
 	"strconv"
 	"time"
@@ -582,19 +581,10 @@ func formatExposureTime(num, den uint32) string {
 	if num == 0 || den == 0 {
 		return ""
 	}
-	if num >= den {
-		if num%den == 0 {
-			return strconv.FormatUint(uint64(num/den), 10)
-		}
-		return strconv.FormatFloat(float64(num)/float64(den), 'f', 1, 64)
-	}
-	if den%num == 0 {
+	if num < den && den%num == 0 {
 		return "1/" + strconv.FormatUint(uint64(den/num), 10)
 	}
-	if recip := float64(den) / float64(num); recip >= 2 {
-		return "1/" + strconv.FormatInt(int64(math.Round(recip)), 10)
-	}
-	return strconv.FormatFloat(float64(num)/float64(den), 'f', 2, 64)
+	return strconv.FormatFloat(float64(num)/float64(den), 'f', -1, 64)
 }
 
 // applyOffsetOriginal re-anchors a UTC-wall-clock CaptureTime onto the explicit

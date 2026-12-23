@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -47,6 +48,29 @@ func TestLocalSidecarHydrationStatesRatingAndKeywords(t *testing.T) {
 	}
 	if next, _ := SidecarSignature(media); next == first {
 		t.Error("signature unchanged after the sidecar changed")
+	}
+}
+
+func TestLocalSidecarHydrationRefreshMotionAndProjection(t *testing.T) {
+	root := t.TempDir()
+	media := writeFile(t, filepath.Join(root, "photo.jpg"), []byte("jpeg"))
+	sidecar := writeFile(t, filepath.Join(root, "photo.xmp"), []byte(
+		`<d xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MotionPhoto="1"
+		    xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="Equirectangular"/>`))
+	first := LocalSidecarHydration(media)
+	want := []SidecarField{{"motion-photo", "true"}, {"projection-type", "equirectangular"}}
+	if first.Unreadable || first.Signature == "" || !slices.Equal(first.MediaFields, want) {
+		t.Fatalf("initial hydration = %+v, want %v", first, want)
+	}
+
+	updated := `<d xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="cylindrical"/>`
+	if err := os.WriteFile(sidecar, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := LocalSidecarHydration(media)
+	want = []SidecarField{{"projection-type", "cylindrical"}}
+	if next.Unreadable || next.Signature == first.Signature || !slices.Equal(next.MediaFields, want) {
+		t.Fatalf("refreshed hydration = %+v, want %v", next, want)
 	}
 }
 

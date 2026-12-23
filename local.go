@@ -125,7 +125,7 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		// renames must propagate without a rescan.
 		implied["media.album"] = album
 	}
-	fields := e.fieldsFromEXIF(md, place, captureTime)
+	fields := e.fieldsFromEXIF(md, place, captureTime, implied)
 	if key := pairingKey(md.ContentIdentifier, cur.contentID); key != "" {
 		fields["pairing_key"] = key
 	}
@@ -208,7 +208,7 @@ func (e *LocalExtractor) resolvePlace(md exif.Metadata) string {
 	return place
 }
 
-func (e *LocalExtractor) fieldsFromEXIF(md exif.Metadata, place string, captureTime time.Time) map[string]any {
+func (e *LocalExtractor) fieldsFromEXIF(md exif.Metadata, place string, captureTime time.Time, implied map[string]string) map[string]any {
 	fields := map[string]any{}
 	if !captureTime.IsZero() {
 		// RFC3339 keeps the capture-site zone offset in the emitted value
@@ -231,23 +231,31 @@ func (e *LocalExtractor) fieldsFromEXIF(md exif.Metadata, place string, captureT
 	if md.Orientation > 0 {
 		fields["orientation"] = md.Orientation
 	}
+	// Core only maps the generic image fields above and place below.
+	// Mirror the additional EXIF facts through its implied text field path.
 	if md.LensModel != "" {
 		fields["lens_model"] = md.LensModel
+		implied["media.lens-model"] = md.LensModel
 	}
 	if md.FocalLength > 0 {
 		fields["focal_length"] = md.FocalLength
+		implied["media.focal-length"] = strconv.FormatFloat(md.FocalLength, 'f', -1, 64)
 	}
 	if md.FNumber > 0 {
 		fields["f_number"] = md.FNumber
+		implied["media.f-number"] = strconv.FormatFloat(md.FNumber, 'f', -1, 64)
 	}
 	if md.ExposureTime != "" {
 		fields["exposure_time"] = md.ExposureTime
+		implied["media.exposure-time"] = md.ExposureTime
 	}
 	if md.ISO > 0 {
 		fields["iso"] = md.ISO
+		implied["media.iso"] = strconv.Itoa(md.ISO)
 	}
 	if md.SubSecTimeOriginal != "" {
 		fields["subsec_time_original"] = md.SubSecTimeOriginal
+		implied["media.subsec-time-original"] = md.SubSecTimeOriginal
 	}
 	if place != "" {
 		fields["place"] = place
@@ -272,31 +280,48 @@ func (e *LocalExtractor) entitiesFromEXIF(root, path, place string, captureTime 
 }
 
 func albumSortOrder(captureTime time.Time, filename string) int {
-	tie := filenameTieBreaker(filename)
 	if strconv.IntSize < 64 {
-		// 32-bit int cannot hold millisecond timestamps * 100_000 without overflowing;
-		// fall back to clamped Unix seconds.
-		sec := captureTime.Unix()
-		if sec > math.MaxInt32 {
-			return math.MaxInt32
-		}
-		if sec < math.MinInt32 {
-			return math.MinInt32
-		}
-		return int(sec)
+		return compactAlbumSortOrder(captureTime, filename)
 	}
+	tie := filenameTieBreaker(filename)
 	// UnixMilli() is offset-independent with sub-second precision, and
 	// filenameTieBreaker orders burst shots sharing a timestamp.
 	ms := captureTime.UnixMilli()
 	const maxMS = (math.MaxInt64 - 100_000) / 100_000
 	const minMS = math.MinInt64 / 100_000
 	if ms > maxMS {
-		return math.MaxInt64
+		return math.MaxInt
 	}
 	if ms < minMS {
-		return math.MinInt64
+		return math.MinInt
 	}
 	return int(ms*100_000) + tie
+}
+
+// Core's 32-bit int cannot encode milliseconds and a full filename rank.
+// Reserve eight slots per second in 2018–2033: two half-seconds, each
+// with four suffix ranks. Outside that window use minute resolution to
+// keep older and newer photos chronological without wrapping the key.
+func compactAlbumSortOrder(capture time.Time, filename string) int {
+	const start = 1514764800 // 2018-01-01 UTC
+	const end = 2019686400   // 2034-01-01 UTC
+	const low = -(end - start) * 4
+	const high = -low
+	sec := capture.Unix()
+	if sec < start {
+		// Clamp before subtracting to avoid overflow near MinInt64.
+		sec = max(sec, start-(low-math.MinInt32)*60)
+		return int(low - 1 - (start-1-sec)/60)
+	}
+	if sec >= end {
+		return int(min(int64(math.MaxInt32), high+(sec-end)/60))
+	}
+	rank := filenameTieBreaker(filename)
+	stem := strings.ToLower(strings.TrimSuffix(filename, filepath.Ext(filename)))
+	if n := len(stem); n > 0 && stem[n-1] >= 'a' && stem[n-1] <= 'z' {
+		rank = int(stem[n-1] - 'a')
+	}
+	return int(low+(sec-start)*8) + capture.Nanosecond()/500_000_000*4 + min(rank, 3)
 }
 
 func filenameTieBreaker(name string) int {
