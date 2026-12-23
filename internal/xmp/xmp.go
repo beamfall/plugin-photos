@@ -32,6 +32,8 @@ type Metadata struct {
 	// Rating is xmp:Rating from 1 to 5; 0 when absent, unrated (0) or
 	// rejected (-1).
 	Rating int
+	// Place is photoshop:City, trimmed.
+	Place string
 }
 
 const (
@@ -54,10 +56,11 @@ var (
 	propDescription = xml.Name{Space: nsDC, Local: "description"}
 	propSubject     = xml.Name{Space: nsDC, Local: "subject"}
 	propRating      = xml.Name{Space: nsXMP, Local: "Rating"}
+	propCity        = xml.Name{Space: nsPhotoshop, Local: "City"}
 )
 
 func tracked(name xml.Name) bool {
-	if name == propDescription || name == propSubject || name == propRating {
+	if name == propDescription || name == propSubject || name == propRating || name == propCity {
 		return true
 	}
 	for _, d := range dateProperties {
@@ -93,6 +96,9 @@ func Parse(data []byte) Metadata {
 	md.Keywords = keywords(values[propSubject])
 	if items := values[propRating]; len(items) > 0 {
 		md.Rating = rating(items[0].text)
+	}
+	if items := values[propCity]; len(items) > 0 && items[0].text != "" {
+		md.Place = items[0].text
 	}
 	return md
 }

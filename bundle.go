@@ -27,11 +27,12 @@ const PluginID = "photos"
 // Bundle returns the Photos plugin's declarative contribution.
 func Bundle() sdk.Bundle {
 	return sdk.Bundle{
-		ID:          PluginID,
-		Version:     "0.1.4",
-		SDKFloor:    "0.7.1",
-		SDKCeiling:  "0.7.1",
-		DisplayName: sdk.LocaleString{"en": "Photos", "fr": "Photos"},
+		ID:             PluginID,
+		Version:        "0.1.4",
+		SDKFloor:       "0.7.1",
+		SDKCeiling:     "0.7.1",
+		DisplayName:    sdk.LocaleString{"en": "Photos", "fr": "Photos"},
+		FileManagement: fileManagementSpec(),
 		LibraryTypes: []sdk.LibraryTypeSpec{
 			{
 				ID:          "photos",

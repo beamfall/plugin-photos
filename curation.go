@@ -121,6 +121,15 @@ func (c curation) addImpliedFields(implied map[string]string) {
 	}
 }
 
+// place returns the first non-empty photoshop:City from the XMP sidecar or
+// embedded XMP packet, used as a fallback when GPS is absent.
+func (c curation) place() string {
+	if c.sidecar.Place != "" {
+		return c.sidecar.Place
+	}
+	return c.xmp.Place
+}
+
 // filenameDatePatterns match the camera and phone names that embed a capture
 // time. Each captures year, month, day and optionally hour, minute, second.
 var filenameDatePatterns = []*regexp.Regexp{

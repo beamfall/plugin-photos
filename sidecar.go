@@ -92,5 +92,8 @@ func LocalSidecarHydration(mediaPath string) SidecarHydration {
 	if meta.Rating > 0 {
 		out.MediaFields = append(out.MediaFields, SidecarField{"rating", strconv.Itoa(meta.Rating)})
 	}
+	if meta.Place != "" {
+		out.MediaFields = append(out.MediaFields, SidecarField{"place", meta.Place})
+	}
 	return out
 }

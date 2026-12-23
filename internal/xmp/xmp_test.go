@@ -72,3 +72,14 @@ func TestParseRating(t *testing.T) {
 		t.Errorf("element Rating = %d, want 4", got)
 	}
 }
+
+func TestParsePlace(t *testing.T) {
+	attr := []byte(`<d xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="  Kyoto, Japan  "/>`)
+	if got := Parse(attr).Place; got != "Kyoto, Japan" {
+		t.Errorf("attribute Place = %q, want %q", got, "Kyoto, Japan")
+	}
+	elem := []byte(`<d xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"><photoshop:City>Reykjavik</photoshop:City></d>`)
+	if got := Parse(elem).Place; got != "Reykjavik" {
+		t.Errorf("element Place = %q, want %q", got, "Reykjavik")
+	}
+}
