@@ -73,6 +73,57 @@ func TestParseRating(t *testing.T) {
 	}
 }
 
+func TestParseMotionPhotoAndGPano(t *testing.T) {
+	cases := []struct {
+		name string
+		xml  string
+		want bool
+		proj string
+	}{
+		{
+			name: "MotionPhoto attribute 1",
+			xml:  `<d xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MotionPhoto="1"/>`,
+			want: true,
+		},
+		{
+			name: "MicroVideo attribute 1",
+			xml:  `<d xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MicroVideo="1"/>`,
+			want: true,
+		},
+		{
+			name: "MotionPhoto element true",
+			xml:  `<d xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"><GCamera:MotionPhoto>true</GCamera:MotionPhoto></d>`,
+			want: true,
+		},
+		{
+			name: "MotionPhoto 0",
+			xml:  `<d xmlns:GCamera="http://ns.google.com/photos/1.0/camera/" GCamera:MotionPhoto="0"/>`,
+			want: false,
+		},
+		{
+			name: "GPano equirectangular",
+			xml:  `<d xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="Equirectangular"/>`,
+			proj: "equirectangular",
+		},
+		{
+			name: "GPano element cylindrical",
+			xml:  `<d xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"><GPano:ProjectionType> cylindrical </GPano:ProjectionType></d>`,
+			proj: "cylindrical",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Parse([]byte(tc.xml))
+			if got.MotionPhoto != tc.want {
+				t.Errorf("MotionPhoto = %v, want %v", got.MotionPhoto, tc.want)
+			}
+			if got.ProjectionType != tc.proj {
+				t.Errorf("ProjectionType = %q, want %q", got.ProjectionType, tc.proj)
+			}
+		})
+	}
+}
+
 func TestParsePlace(t *testing.T) {
 	attr := []byte(`<d xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="  Kyoto, Japan  "/>`)
 	if got := Parse(attr).Place; got != "Kyoto, Japan" {

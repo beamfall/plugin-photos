@@ -94,10 +94,17 @@ var coreLocalFields = map[string]string{
 	"place":        "place",
 }
 
-// optionalCoreLocalFields are keys core reads into a core-owned field the
-// Bundle does not declare: pairing_key becomes store.PairingKeyField (ADR-0045
-// amendment A.2.1).
-var optionalCoreLocalFields = map[string]bool{"pairing_key": true}
+// optionalCoreLocalFields are keys core reads into a core-owned field or
+// optional EXIF camera/exposure fields.
+var optionalCoreLocalFields = map[string]bool{
+	"pairing_key":          true,
+	"lens_model":           true,
+	"focal_length":         true,
+	"f_number":             true,
+	"exposure_time":        true,
+	"iso":                  true,
+	"subsec_time_original": true,
+}
 
 func assertLocalFieldKeysConform(t *testing.T, b sdk.Bundle, got LocalMetadata) {
 	t.Helper()

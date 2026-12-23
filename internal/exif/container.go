@@ -14,6 +14,10 @@ import (
 // prefix degrades to zero metadata instead of reading a 50 MB sensor dump.
 const maxContainerMetadataBytes = 1 << 20
 
+// maxContainerChunks bounds how many chunks a streaming container scan (PNG,
+// WebP) will inspect before giving up.
+const maxContainerChunks = 4096
+
 // signatureBytes is how much of the stream is peeked to pick a container.
 const signatureBytes = 16
 
@@ -25,12 +29,152 @@ type containerFormat struct {
 }
 
 // containerFormats is the container dispatch table. A stream matching none of them
-// (JPEG, PNG, anything else) takes the JPEG marker scan.
+// (JPEG or anything else) takes the JPEG marker scan. PNG, WebP, and HEIF are
+// dispatched ahead of this table because they stream or seek past pixel data.
 var containerFormats = []containerFormat{
 	{matches: isTIFFContainer, parse: parseExif},
 	{matches: isRAF, parse: parseRAF},
 	{matches: isCR3, parse: parseCR3},
 	{matches: isHEIF, parse: parseHEIF},
+}
+
+var pngMagic = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+
+func isPNG(head []byte) bool {
+	return bytes.HasPrefix(head, pngMagic)
+}
+
+func isWebP(head []byte) bool {
+	return len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP"
+}
+
+var errChunkTooLarge = errors.New("exif: container chunk exceeds metadata bound")
+
+func readChunkPayload(ctx context.Context, cr io.Reader, size uint32) ([]byte, error) {
+	if size > maxContainerMetadataBytes {
+		return nil, errChunkTooLarge
+	}
+	payload := make([]byte, size)
+	if _, err := io.ReadFull(cr, payload); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	return payload, nil
+}
+
+func skipChunkBytes(ctx context.Context, r io.Reader, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s, ok := r.(io.Seeker); ok {
+		if _, err := s.Seek(n, io.SeekCurrent); err == nil {
+			return nil
+		}
+	}
+	if _, err := io.CopyN(io.Discard, ctxReader{ctx: ctx, r: r}, n); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return err
+	}
+	return nil
+}
+
+func seekerOrStream(r io.Reader, head []byte, stream io.Reader) io.Reader {
+	if rs, ok := r.(io.ReadSeeker); ok {
+		if _, err := rs.Seek(-int64(len(head)), io.SeekCurrent); err == nil {
+			return rs
+		}
+	}
+	return stream
+}
+
+// readPNG scans a PNG stream's chunks for an eXIf chunk and parses its TIFF
+// payload. An eXIf chunk placed after IDAT is still found without buffering
+// the image data. Truncated, oversized, or EXIF-less PNGs yield zero metadata.
+func readPNG(ctx context.Context, r io.Reader) (Metadata, error) {
+	cr := ctxReader{ctx: ctx, r: r}
+	var sig [8]byte
+	if _, err := io.ReadFull(cr, sig[:]); err != nil {
+		return Metadata{}, ctx.Err()
+	}
+	var hdr [8]byte
+	for range maxContainerChunks {
+		if err := ctx.Err(); err != nil {
+			return Metadata{}, err
+		}
+		if _, err := io.ReadFull(cr, hdr[:]); err != nil {
+			return Metadata{}, ctx.Err()
+		}
+		length := binary.BigEndian.Uint32(hdr[:4])
+		kind := string(hdr[4:8])
+		if kind == "IEND" {
+			return Metadata{}, nil
+		}
+		if kind == "eXIf" {
+			payload, err := readChunkPayload(ctx, cr, length)
+			if err != nil {
+				return Metadata{}, ctx.Err()
+			}
+			return parseExif(bytes.TrimPrefix(payload, exifIdentifier)), nil
+		}
+		if err := skipChunkBytes(ctx, r, int64(length)+4); err != nil {
+			return Metadata{}, ctx.Err()
+		}
+	}
+	return Metadata{}, nil
+}
+
+// readWebP scans a WebP RIFF stream's chunks for an EXIF chunk and parses its
+// TIFF payload. Per the WebP container spec, EXIF chunks normally appear after
+// the image bitstream, so non-EXIF chunks are skipped without buffering.
+func readWebP(ctx context.Context, r io.Reader) (Metadata, error) {
+	cr := ctxReader{ctx: ctx, r: r}
+	var hdr [12]byte
+	if _, err := io.ReadFull(cr, hdr[:]); err != nil {
+		return Metadata{}, ctx.Err()
+	}
+	riffSize := binary.LittleEndian.Uint32(hdr[4:8])
+	if riffSize < 4 {
+		return Metadata{}, nil
+	}
+	remaining := int64(riffSize) - 4
+	var ch [8]byte
+	for range maxContainerChunks {
+		if err := ctx.Err(); err != nil {
+			return Metadata{}, err
+		}
+		if remaining < 8 {
+			return Metadata{}, nil
+		}
+		if _, err := io.ReadFull(cr, ch[:]); err != nil {
+			return Metadata{}, ctx.Err()
+		}
+		remaining -= 8
+		kind := string(ch[:4])
+		size := binary.LittleEndian.Uint32(ch[4:8])
+		padded := int64(size) + int64(size&1)
+		if padded > remaining {
+			return Metadata{}, nil
+		}
+		remaining -= padded
+		if kind == "EXIF" {
+			payload, err := readChunkPayload(ctx, cr, size)
+			if err != nil {
+				return Metadata{}, ctx.Err()
+			}
+			return parseExif(bytes.TrimPrefix(payload, exifIdentifier)), nil
+		}
+		if err := skipChunkBytes(ctx, r, padded); err != nil {
+			return Metadata{}, ctx.Err()
+		}
+	}
+	return Metadata{}, nil
 }
 
 // peekSignature reads the stream's first bytes and returns them with a reader

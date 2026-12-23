@@ -310,4 +310,246 @@ func TestReadContextAbortsCancelledContainerRead(t *testing.T) {
 	if _, err := ReadContext(ctx, bytes.NewReader(buildCR3())); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ReadContext(cancelled) error = %v, want context.Canceled", err)
 	}
+	if _, err := ReadContext(ctx, bytes.NewReader(buildPNG(pngChunk("eXIf", rawLittleEndianTIFF())))); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ReadContext(cancelled PNG) error = %v, want context.Canceled", err)
+	}
+	if _, err := ReadContext(ctx, bytes.NewReader(buildWebP(webpChunk("EXIF", rawLittleEndianTIFF())))); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ReadContext(cancelled WebP) error = %v, want context.Canceled", err)
+	}
+}
+
+func pngChunk(kind string, data []byte) []byte {
+	out := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+	out = append(out, kind...)
+	out = append(out, data...)
+	return append(out, 0, 0, 0, 0) // placeholder CRC; reader skips without verifying
+}
+
+func buildPNG(chunks ...[]byte) []byte {
+	out := bytes.Clone(pngMagic)
+	out = append(out, pngChunk("IHDR", make([]byte, 13))...)
+	for _, c := range chunks {
+		out = append(out, c...)
+	}
+	return append(out, pngChunk("IEND", nil)...)
+}
+
+func webpChunk(kind string, data []byte) []byte {
+	out := append([]byte(nil), kind...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(data)))
+	out = append(out, data...)
+	if len(data)%2 == 1 {
+		out = append(out, 0) // RIFF odd-length padding byte
+	}
+	return out
+}
+
+func buildWebP(chunks ...[]byte) []byte {
+	body := bytes.Join(chunks, nil)
+	out := []byte("RIFF")
+	out = binary.LittleEndian.AppendUint32(out, uint32(4+len(body)))
+	out = append(out, "WEBP"...)
+	return append(out, body...)
+}
+
+func TestReadPNGAndWebPEXIF(t *testing.T) {
+	largePayload := make([]byte, maxContainerMetadataBytes+4096)
+	oddPayload := []byte{1, 2, 3, 4, 5} // odd length to exercise RIFF padding
+
+	cases := []struct {
+		name string
+		ext  string
+		data []byte
+	}{
+		{
+			name: "png-exif-before-idat",
+			ext:  "png",
+			data: buildPNG(pngChunk("eXIf", rawLittleEndianTIFF()), pngChunk("IDAT", []byte{1, 2, 3})),
+		},
+		{
+			name: "png-exif-after-large-idat",
+			ext:  "png",
+			data: buildPNG(pngChunk("IDAT", largePayload), pngChunk("eXIf", rawLittleEndianTIFF())),
+		},
+		{
+			name: "png-exif-with-header-prefix",
+			ext:  "png",
+			data: buildPNG(pngChunk("eXIf", append(bytes.Clone(exifIdentifier), rawLittleEndianTIFF()...))),
+		},
+		{
+			name: "webp-exif-after-odd-vp8",
+			ext:  "webp",
+			data: buildWebP(webpChunk("VP8 ", oddPayload), webpChunk("EXIF", rawLittleEndianTIFF())),
+		},
+		{
+			name: "webp-exif-after-large-vp8",
+			ext:  "webp",
+			data: buildWebP(webpChunk("VP8 ", largePayload), webpChunk("EXIF", rawLittleEndianTIFF())),
+		},
+		{
+			name: "webp-exif-with-header-prefix",
+			ext:  "webp",
+			data: buildWebP(webpChunk("EXIF", append(bytes.Clone(exifIdentifier), rawLittleEndianTIFF()...))),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			md, err := Read(bytes.NewReader(tc.data))
+			if err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			if md.CameraMake != "Canon" {
+				t.Errorf("CameraMake = %q, want Canon", md.CameraMake)
+			}
+			if md.Orientation != 6 {
+				t.Errorf("Orientation = %d, want 6", md.Orientation)
+			}
+			if !md.CaptureTime.Equal(rawCaptureTime) {
+				t.Errorf("CaptureTime = %v, want %v", md.CaptureTime, rawCaptureTime)
+			}
+
+			path := filepath.Join(t.TempDir(), "sample."+tc.ext)
+			if err := os.WriteFile(path, tc.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fileMD, emb, err := ReadAllFileContext(context.Background(), path)
+			if err != nil {
+				t.Fatalf("ReadAllFileContext: %v", err)
+			}
+			if fileMD.Orientation != 6 || !fileMD.CaptureTime.Equal(rawCaptureTime) {
+				t.Errorf("ReadAllFileContext = %+v, want orientation 6 and capture %v", fileMD, rawCaptureTime)
+			}
+			if len(emb.XMP) != 0 || len(emb.Photoshop) != 0 {
+				t.Errorf("Embedded = %+v, want zero", emb)
+			}
+		})
+	}
+}
+
+func TestReadPNGAndWebPDegradeToZero(t *testing.T) {
+	oversizedPNG := append(bytes.Clone(pngMagic), binary.BigEndian.AppendUint32(nil, maxContainerMetadataBytes+1)...)
+	oversizedPNG = append(oversizedPNG, "eXIf"...)
+
+	oversizedWebP := []byte("RIFF\x00\x00\x00\x00WEBPEXIF")
+	oversizedWebP = binary.LittleEndian.AppendUint32(oversizedWebP, maxContainerMetadataBytes+1)
+
+	cases := map[string][]byte{
+		"png-no-exif":         buildPNG(pngChunk("IDAT", []byte{1, 2, 3})),
+		"png-truncated-hdr":   append(bytes.Clone(pngMagic), 0, 0, 0),
+		"png-oversized-exif":  oversizedPNG,
+		"png-truncated-exif":  append(append(bytes.Clone(pngMagic), binary.BigEndian.AppendUint32(nil, 20)...), "eXIfII"...),
+		"webp-no-exif":        buildWebP(webpChunk("VP8 ", []byte{1, 2, 3, 4})),
+		"webp-truncated-hdr":  []byte("RIFF\x10\x00\x00\x00WEBPVP8 "),
+		"webp-oversized":      oversizedWebP,
+		"webp-truncated-exif": []byte("RIFF\x20\x00\x00\x00WEBPEXIF\x14\x00\x00\x00II"),
+	}
+
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			md, err := Read(bytes.NewReader(data))
+			if err != nil {
+				t.Fatalf("Read error = %v, want nil", err)
+			}
+			if md != (Metadata{}) {
+				t.Fatalf("Read = %+v, want zero", md)
+			}
+		})
+	}
+}
+
+func TestWebPRIFFBoundary(t *testing.T) {
+	// Valid WebP with only VP8  chunk, followed by an EXIF chunk appended
+	// past the declared RIFF size.
+	declared := buildWebP(webpChunk("VP8 ", []byte{1, 2, 3, 4}))
+	trailingEXIF := append(bytes.Clone(declared), webpChunk("EXIF", rawLittleEndianTIFF())...)
+
+	md, err := Read(bytes.NewReader(trailingEXIF))
+	if err != nil {
+		t.Fatalf("Read(trailingEXIF): %v", err)
+	}
+	if md.CameraMake != "" || !md.CaptureTime.IsZero() {
+		t.Errorf("trailing EXIF past RIFF boundary was read: %+v", md)
+	}
+
+	// Odd-sized chunk whose 1-byte RIFF padding crosses the declared RIFF boundary.
+	var crossPad bytes.Buffer
+	crossPad.WriteString("RIFF")
+	// 4 ("WEBP") + 8 (chunk hdr) + 5 (odd payload, excluding its pad byte) = 17
+	_ = binary.Write(&crossPad, binary.LittleEndian, uint32(17))
+	crossPad.WriteString("WEBP")
+	crossPad.WriteString("VP8 ")
+	_ = binary.Write(&crossPad, binary.LittleEndian, uint32(5))
+	crossPad.Write([]byte{1, 2, 3, 4, 5, 0})
+	crossPad.Write(webpChunk("EXIF", rawLittleEndianTIFF()))
+
+	md2, err := Read(bytes.NewReader(crossPad.Bytes()))
+	if err != nil {
+		t.Fatalf("Read(crossPad): %v", err)
+	}
+	if md2.CameraMake != "" || !md2.CaptureTime.IsZero() {
+		t.Errorf("chunk with padding crossing RIFF boundary was not rejected: %+v", md2)
+	}
+}
+
+type countingReadSeeker struct {
+	rs        io.ReadSeeker
+	bytesRead int64
+	seekCalls int
+}
+
+func (c *countingReadSeeker) Read(p []byte) (int, error) {
+	n, err := c.rs.Read(p)
+	c.bytesRead += int64(n)
+	return n, err
+}
+
+func (c *countingReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	c.seekCalls++
+	return c.rs.Seek(offset, whence)
+}
+
+func TestSkipChunkBytesUsesSeeker(t *testing.T) {
+	largePayload := make([]byte, maxContainerMetadataBytes+4096)
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "png",
+			data: buildPNG(pngChunk("IDAT", largePayload), pngChunk("eXIf", rawLittleEndianTIFF())),
+		},
+		{
+			name: "webp",
+			data: buildWebP(webpChunk("VP8 ", largePayload), webpChunk("EXIF", rawLittleEndianTIFF())),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			crs := &countingReadSeeker{rs: bytes.NewReader(tc.data)}
+			md, err := Read(crs)
+			if err != nil {
+				t.Fatalf("Read(seeker): %v", err)
+			}
+			if md.CameraMake != "Canon" {
+				t.Errorf("CameraMake = %q, want Canon", md.CameraMake)
+			}
+			if crs.seekCalls == 0 {
+				t.Errorf("expected Seek to be used for skipping large payload")
+			}
+			if crs.bytesRead >= int64(len(largePayload)) {
+				t.Errorf("bytesRead = %d, should have skipped %d-byte payload without reading it", crs.bytesRead, len(largePayload))
+			}
+
+			// Non-seeking reader fallback still works.
+			streamOnly := struct{ io.Reader }{bytes.NewReader(tc.data)}
+			md2, err := Read(streamOnly)
+			if err != nil {
+				t.Fatalf("Read(stream): %v", err)
+			}
+			if md2.CameraMake != "Canon" {
+				t.Errorf("stream fallback CameraMake = %q, want Canon", md2.CameraMake)
+			}
+		})
+	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,17 +84,18 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 	// A camera-roll clip carries no EXIF this reader decodes; readCuration
 	// reads its QuickTime creation time instead.
 	var md exif.Metadata
+	var embedded exif.Embedded
 	if class == videoMediaClass {
 		if _, err := os.Stat(path); err != nil {
 			return LocalMetadata{}, fmt.Errorf("photos: stat clip: %w", err)
 		}
 	} else {
 		var err error
-		if md, err = exif.ReadFileContext(ctx, path); err != nil {
+		if md, embedded, err = exif.ReadAllFileContext(ctx, path); err != nil {
 			return LocalMetadata{}, fmt.Errorf("photos: read exif: %w", err)
 		}
 	}
-	cur, err := readCuration(ctx, class, path)
+	cur, err := readCuration(ctx, class, path, embedded)
 	if err != nil {
 		return LocalMetadata{}, err
 	}
@@ -109,6 +112,10 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		implied["media.class"] = "photo"
 	}
 	cur.addImpliedFields(implied)
+	if md.HasGPS {
+		implied["media.latitude"] = strconv.FormatFloat(md.Latitude, 'f', 6, 64)
+		implied["media.longitude"] = strconv.FormatFloat(md.Longitude, 'f', 6, 64)
+	}
 	if embedded := embeddedCaptureTime(md, cur); !embedded.IsZero() {
 		implied["media.capture-time"] = embedded.Format(time.RFC3339)
 	}
@@ -118,7 +125,7 @@ func (e *LocalExtractor) ExtractLocal(ctx context.Context, class, root, path str
 		// renames must propagate without a rescan.
 		implied["media.album"] = album
 	}
-	fields := e.fieldsFromEXIF(md, place, captureTime)
+	fields := e.fieldsFromEXIF(md, place, captureTime, implied)
 	if key := pairingKey(md.ContentIdentifier, cur.contentID); key != "" {
 		fields["pairing_key"] = key
 	}
@@ -201,7 +208,7 @@ func (e *LocalExtractor) resolvePlace(md exif.Metadata) string {
 	return place
 }
 
-func (e *LocalExtractor) fieldsFromEXIF(md exif.Metadata, place string, captureTime time.Time) map[string]any {
+func (e *LocalExtractor) fieldsFromEXIF(md exif.Metadata, place string, captureTime time.Time, implied map[string]string) map[string]any {
 	fields := map[string]any{}
 	if !captureTime.IsZero() {
 		// RFC3339 keeps the capture-site zone offset in the emitted value
@@ -224,6 +231,32 @@ func (e *LocalExtractor) fieldsFromEXIF(md exif.Metadata, place string, captureT
 	if md.Orientation > 0 {
 		fields["orientation"] = md.Orientation
 	}
+	// Core only maps the generic image fields above and place below.
+	// Mirror the additional EXIF facts through its implied text field path.
+	if md.LensModel != "" {
+		fields["lens_model"] = md.LensModel
+		implied["media.lens-model"] = md.LensModel
+	}
+	if md.FocalLength > 0 {
+		fields["focal_length"] = md.FocalLength
+		implied["media.focal-length"] = strconv.FormatFloat(md.FocalLength, 'f', -1, 64)
+	}
+	if md.FNumber > 0 {
+		fields["f_number"] = md.FNumber
+		implied["media.f-number"] = strconv.FormatFloat(md.FNumber, 'f', -1, 64)
+	}
+	if md.ExposureTime != "" {
+		fields["exposure_time"] = md.ExposureTime
+		implied["media.exposure-time"] = md.ExposureTime
+	}
+	if md.ISO > 0 {
+		fields["iso"] = md.ISO
+		implied["media.iso"] = strconv.Itoa(md.ISO)
+	}
+	if md.SubSecTimeOriginal != "" {
+		fields["subsec_time_original"] = md.SubSecTimeOriginal
+		implied["media.subsec-time-original"] = md.SubSecTimeOriginal
+	}
 	if place != "" {
 		fields["place"] = place
 	}
@@ -235,9 +268,7 @@ func (e *LocalExtractor) entitiesFromEXIF(root, path, place string, captureTime 
 	if album := albumTitleForPath(root, path); album != "" {
 		var sortOrder *int
 		if !captureTime.IsZero() {
-			// Unix() is offset-independent (absolute instant), so cross-timezone
-			// albums sort by true capture moment.
-			order := int(captureTime.Unix())
+			order := albumSortOrder(captureTime, filepath.Base(path))
 			sortOrder = &order
 		}
 		entities = append(entities, LocalEntity{Kind: "album", Title: album, Relation: "contains", SortOrder: sortOrder})
@@ -248,6 +279,76 @@ func (e *LocalExtractor) entitiesFromEXIF(root, path, place string, captureTime 
 	return entities
 }
 
+func albumSortOrder(captureTime time.Time, filename string) int {
+	if strconv.IntSize < 64 {
+		return compactAlbumSortOrder(captureTime, filename)
+	}
+	tie := filenameTieBreaker(filename)
+	// UnixMilli() is offset-independent with sub-second precision, and
+	// filenameTieBreaker orders burst shots sharing a timestamp.
+	ms := captureTime.UnixMilli()
+	const maxMS = (math.MaxInt64 - 100_000) / 100_000
+	const minMS = math.MinInt64 / 100_000
+	if ms > maxMS {
+		return math.MaxInt
+	}
+	if ms < minMS {
+		return math.MinInt
+	}
+	return int(ms*100_000) + tie
+}
+
+// Core's 32-bit int cannot encode milliseconds and a full filename rank.
+// In 2018–2033, slots 0–3 rank filenames only at exact whole seconds.
+// Slots 4–7 group fractional times by quarter-second. Photos in the same
+// group tie so filename order can never reverse capture time. Outside
+// that window use minute resolution to avoid wrapping the key.
+func compactAlbumSortOrder(capture time.Time, filename string) int {
+	const start = 1514764800 // 2018-01-01 UTC
+	const end = 2019686400   // 2034-01-01 UTC
+	const low = -(end - start) * 4
+	const high = -low
+	sec := capture.Unix()
+	if sec < start {
+		// Clamp before subtracting to avoid overflow near MinInt64.
+		sec = max(sec, start-(low-math.MinInt32)*60)
+		return int(low - 1 - (start-1-sec)/60)
+	}
+	if sec >= end {
+		return int(min(int64(math.MaxInt32), high+(sec-end)/60))
+	}
+	base := int(low + (sec-start)*8)
+	if ns := capture.Nanosecond(); ns != 0 {
+		return base + 4 + ns/250_000_000
+	}
+	rank := filenameTieBreaker(filename)
+	stem := strings.ToLower(strings.TrimSuffix(filename, filepath.Ext(filename)))
+	if n := len(stem); n > 0 && stem[n-1] >= 'a' && stem[n-1] <= 'z' {
+		rank = int(stem[n-1] - 'a')
+	}
+	return base + min(rank, 3)
+}
+
+func filenameTieBreaker(name string) int {
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	i := len(stem)
+	for i > 0 && stem[i-1] >= '0' && stem[i-1] <= '9' {
+		i--
+	}
+	if i < len(stem) {
+		if n, err := strconv.Atoi(stem[i:]); err == nil && n >= 0 {
+			return n % 100_000
+		}
+	}
+	s := strings.ToLower(stem)
+	start := max(0, len(s)-3)
+	var v int
+	for j := start; j < len(s); j++ {
+		v = v*32 + (int(s[j]) & 0x1f)
+	}
+	return v % 100_000
+}
+
 func albumTitleForPath(root, path string) string {
 	cleanPath := filepath.Clean(path)
 	parentDir := filepath.Dir(cleanPath)
@@ -255,8 +356,15 @@ func albumTitleForPath(root, path string) string {
 	if parent == "." || parent == string(filepath.Separator) || parent == "" {
 		return ""
 	}
-	if root != "" && parentDir == filepath.Clean(root) {
-		return ""
+	if root != "" {
+		cleanRoot := filepath.Clean(root)
+		if parentDir == cleanRoot {
+			return ""
+		}
+		if rel, err := filepath.Rel(cleanRoot, parentDir); err == nil &&
+			rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
 	}
 	return parent
 }

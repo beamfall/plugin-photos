@@ -32,6 +32,11 @@ type Metadata struct {
 	// Rating is xmp:Rating from 1 to 5; 0 when absent, unrated (0) or
 	// rejected (-1).
 	Rating int
+	// MotionPhoto is true when GCamera:MotionPhoto or GCamera:MicroVideo is
+	// "1" or "true".
+	MotionPhoto bool
+	// ProjectionType is GPano:ProjectionType (e.g. "equirectangular").
+	ProjectionType string
 	// Place is photoshop:City, trimmed.
 	Place string
 }
@@ -43,6 +48,8 @@ const (
 	nsEXIF      = "http://ns.adobe.com/exif/1.0/"
 	nsPhotoshop = "http://ns.adobe.com/photoshop/1.0/"
 	nsXMP       = "http://ns.adobe.com/xap/1.0/"
+	nsGCamera   = "http://ns.google.com/photos/1.0/camera/"
+	nsGPano     = "http://ns.google.com/photos/1.0/panorama/"
 )
 
 // dateProperties lists the date properties in precedence order.
@@ -53,14 +60,18 @@ var dateProperties = []xml.Name{
 }
 
 var (
-	propDescription = xml.Name{Space: nsDC, Local: "description"}
-	propSubject     = xml.Name{Space: nsDC, Local: "subject"}
-	propRating      = xml.Name{Space: nsXMP, Local: "Rating"}
-	propCity        = xml.Name{Space: nsPhotoshop, Local: "City"}
+	propDescription    = xml.Name{Space: nsDC, Local: "description"}
+	propCity           = xml.Name{Space: nsPhotoshop, Local: "City"}
+	propSubject        = xml.Name{Space: nsDC, Local: "subject"}
+	propRating         = xml.Name{Space: nsXMP, Local: "Rating"}
+	propMotionPhoto    = xml.Name{Space: nsGCamera, Local: "MotionPhoto"}
+	propMicroVideo     = xml.Name{Space: nsGCamera, Local: "MicroVideo"}
+	propProjectionType = xml.Name{Space: nsGPano, Local: "ProjectionType"}
 )
 
 func tracked(name xml.Name) bool {
-	if name == propDescription || name == propSubject || name == propRating || name == propCity {
+	if name == propDescription || name == propSubject || name == propRating || name == propCity ||
+		name == propMotionPhoto || name == propMicroVideo || name == propProjectionType {
 		return true
 	}
 	for _, d := range dateProperties {
@@ -96,6 +107,15 @@ func Parse(data []byte) Metadata {
 	md.Keywords = keywords(values[propSubject])
 	if items := values[propRating]; len(items) > 0 {
 		md.Rating = rating(items[0].text)
+	}
+	if items := values[propMotionPhoto]; len(items) > 0 && isTrueFlag(items[0].text) {
+		md.MotionPhoto = true
+	}
+	if items := values[propMicroVideo]; len(items) > 0 && isTrueFlag(items[0].text) {
+		md.MotionPhoto = true
+	}
+	if items := values[propProjectionType]; len(items) > 0 {
+		md.ProjectionType = strings.ToLower(strings.TrimSpace(items[0].text))
 	}
 	if items := values[propCity]; len(items) > 0 && items[0].text != "" {
 		md.Place = items[0].text
@@ -200,6 +220,11 @@ func rating(raw string) int {
 		return 0
 	}
 	return int(math.Round(f))
+}
+
+func isTrueFlag(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return s == "1" || strings.EqualFold(s, "true")
 }
 
 // dateLayouts are the ISO 8601 subsets XMP dates use, zoned first.

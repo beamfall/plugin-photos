@@ -707,3 +707,103 @@ func TestReadEXIFOrientationOutOfRangeIsAbsent(t *testing.T) {
 		}
 	}
 }
+
+func rational1(num, den uint32) []byte {
+	b := make([]byte, 8)
+	binary.LittleEndian.PutUint32(b[:4], num)
+	binary.LittleEndian.PutUint32(b[4:], den)
+	return b
+}
+
+func TestReadExposureLensAndSubSec(t *testing.T) {
+	tiff := buildTIFFWithSubIFDs(
+		[]tiffEntry{
+			{tag: tagMake, typ: typeASCII, count: 5, extEnd: ascii("Sony")},
+			{tag: tagModel, typ: typeASCII, count: 8, extEnd: ascii("ILCE-7M4")},
+		},
+		[]tiffEntry{
+			{tag: tagDateTimeOriginal, typ: typeASCII, count: 20, extEnd: ascii("2024:06:15 10:20:30")},
+			{tag: tagSubSecTimeOriginal, typ: typeASCII, count: 4, value: pad4(ascii("123"))},
+			{tag: tagExposureTime, typ: typeRational, count: 1, extEnd: rational1(1, 250)},
+			{tag: tagFNumber, typ: typeRational, count: 1, extEnd: rational1(28, 10)},
+			{tag: tagISOSpeedRatings, typ: typeShort, count: 1, value: u16padded(800)},
+			{tag: tagFocalLength, typ: typeRational, count: 1, extEnd: rational1(50, 1)},
+			{tag: tagLensModel, typ: typeASCII, count: 15, extEnd: ascii("FE 50mm F1.8  ")},
+		},
+		nil,
+	)
+	md, err := Read(bytes.NewReader(buildJPEG(tiff)))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if md.LensModel != "FE 50mm F1.8" {
+		t.Errorf("LensModel = %q, want %q", md.LensModel, "FE 50mm F1.8")
+	}
+	if md.FocalLength != 50 {
+		t.Errorf("FocalLength = %v, want 50", md.FocalLength)
+	}
+	if md.FNumber != 2.8 {
+		t.Errorf("FNumber = %v, want 2.8", md.FNumber)
+	}
+	if md.ExposureTime != "1/250" {
+		t.Errorf("ExposureTime = %q, want 1/250", md.ExposureTime)
+	}
+	if md.ISO != 800 {
+		t.Errorf("ISO = %d, want 800", md.ISO)
+	}
+	if md.SubSecTimeOriginal != "123" {
+		t.Errorf("SubSecTimeOriginal = %q, want 123", md.SubSecTimeOriginal)
+	}
+	if got := md.CaptureTime.Nanosecond(); got != 123_000_000 {
+		t.Errorf("CaptureTime.Nanosecond() = %d, want 123000000", got)
+	}
+
+	// Verify formatExposureTime edge cases.
+	for _, tc := range []struct {
+		num, den uint32
+		want     string
+	}{
+		{0, 1, ""},
+		{2, 1, "2"},
+		{15, 10, "1.5"},
+		{1, 250, "1/250"},
+		{10, 1250, "1/125"},
+		{10, 1254, "0.007974481658692184"},
+		{2, 5, "0.4"},
+		{4, 5, "0.8"},
+		{3, 10000, "0.0003"},
+	} {
+		if got := formatExposureTime(tc.num, tc.den); got != tc.want {
+			t.Errorf("formatExposureTime(%d, %d) = %q, want %q", tc.num, tc.den, got, tc.want)
+		}
+	}
+}
+
+func TestReadSubSecWithGPSOffset(t *testing.T) {
+	tiff := buildTIFFWithSubIFDs(
+		nil,
+		[]tiffEntry{
+			{tag: tagDateTimeOriginal, typ: typeASCII, count: 20, extEnd: ascii("2024:06:15 10:20:30")},
+			{tag: tagSubSecTimeOriginal, typ: typeASCII, count: 4, value: pad4(ascii("250"))},
+		},
+		[]tiffEntry{
+			{tag: gpsTagTimeStamp, typ: typeRational, count: 3, extEnd: rational3(15, 20, 30)},
+			{tag: gpsTagDateStamp, typ: typeASCII, count: 11, extEnd: ascii("2024:06:15")},
+		},
+	)
+	md, err := Read(bytes.NewReader(buildJPEG(tiff)))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if !md.HasCaptureOffset {
+		t.Fatal("HasCaptureOffset = false, want true")
+	}
+	_, off := md.CaptureTime.Zone()
+	if off != -5*3600 {
+		t.Errorf("zone offset = %d, want %d (-05:00)", off, -5*3600)
+	}
+	wantUTC := time.Date(2024, 6, 15, 15, 20, 30, 250_000_000, time.UTC)
+	if !md.CaptureTime.UTC().Equal(wantUTC) {
+		t.Errorf("CaptureTime.UTC() = %v, want %v", md.CaptureTime.UTC(), wantUTC)
+	}
+}

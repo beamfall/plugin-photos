@@ -57,6 +57,14 @@ func Bundle() sdk.Bundle {
 		// recorded for photo viewing; the no-resume posture here is the
 		// declarative half (resume is a property, not a class convention).
 		Engagement: sdk.Engagement{ResumeMedia: boolPtr(false)},
+		MediaSubtitle: []sdk.LocaleString{
+			{"en": "{camera-model}", "fr": "{camera-model}"},
+			{"en": "{lens-model}", "fr": "{lens-model}"},
+			{"en": "{focal-length}mm", "fr": "{focal-length} mm"},
+			{"en": "f/{f-number}", "fr": "f/{f-number}"},
+			{"en": "{exposure-time}s", "fr": "{exposure-time} s"},
+			{"en": "ISO {iso}", "fr": "ISO {iso}"},
+		},
 		// The generic image facts the "exif" hook produces (capture_date, camera_make/model, width, height, orientation, place)
 		// are the Fields-payload keys the hook writes for core's scan layer to
 		// consume — snake_case, distinct from the kebab-case FieldSpec.Name
@@ -75,6 +83,19 @@ func Bundle() sdk.Bundle {
 				Label: sdk.LocaleString{"en": "Camera Make", "fr": "Marque de l'appareil"}},
 			{Name: "camera-model", Type: "text", Searchable: true,
 				Label: sdk.LocaleString{"en": "Camera Model", "fr": "Modèle de l'appareil"}},
+			{Name: "lens-model", Type: "text", Searchable: true,
+				Label: sdk.LocaleString{"en": "Lens", "fr": "Objectif"}},
+			// Core stores implied local fields as text, including subtitle values.
+			{Name: "focal-length", Type: "text",
+				Label: sdk.LocaleString{"en": "Focal Length", "fr": "Focale"}},
+			{Name: "f-number", Type: "text",
+				Label: sdk.LocaleString{"en": "Aperture", "fr": "Ouverture"}},
+			{Name: "exposure-time", Type: "text",
+				Label: sdk.LocaleString{"en": "Shutter Speed", "fr": "Vitesse d'obturation"}},
+			{Name: "iso", Type: "text",
+				Label: sdk.LocaleString{"en": "ISO", "fr": "ISO"}},
+			{Name: "subsec-time-original", Type: "text",
+				Label: sdk.LocaleString{"en": "Sub-second Time", "fr": "Fraction de seconde"}},
 			{Name: "album", Type: "text", Searchable: true,
 				Label: sdk.LocaleString{"en": "Album", "fr": "Album"}},
 			{Name: "width", Type: "number",
@@ -97,6 +118,14 @@ func Bundle() sdk.Bundle {
 			// xmp:Rating 1–5 as text: implied local fields are stored as text.
 			{Name: "rating", Type: "text", Filterable: true,
 				Label: sdk.LocaleString{"en": "Rating", "fr": "Note"}},
+			{Name: "motion-photo", Type: "text", Filterable: true,
+				Label: sdk.LocaleString{"en": "Motion Photo", "fr": "Photo animée"}},
+			{Name: "projection-type", Type: "text", Filterable: true,
+				Label: sdk.LocaleString{"en": "Projection Type", "fr": "Type de projection"}},
+			{Name: "latitude", Type: "text",
+				Label: sdk.LocaleString{"en": "Latitude", "fr": "Latitude"}},
+			{Name: "longitude", Type: "text",
+				Label: sdk.LocaleString{"en": "Longitude", "fr": "Longitude"}},
 			// Records the .xmp sidecar Core last applied at the locked local tier.
 			{Name: SidecarSignatureField, Type: "text",
 				Label: sdk.LocaleString{"en": "Sidecar Signature", "fr": "Signature du fichier annexe"}},
@@ -174,6 +203,28 @@ func Bundle() sdk.Bundle {
 				Source:      sdk.SourceSpec{Kind: "recently-added"},
 			},
 		}}},
+		HomeRows: []sdk.HomeRowSpec{
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "recently-added",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "Recently Added", "fr": "Ajouts récents"},
+					ArtworkSlot: "thumb",
+					Source:      sdk.SourceSpec{Kind: "recently-added"},
+				},
+				Suggested: true,
+			},
+			{
+				SectionSpec: sdk.SectionSpec{
+					ID:          "on-this-day",
+					Kind:        "shelf",
+					Title:       sdk.LocaleString{"en": "On This Day", "fr": "Ce jour-là"},
+					ArtworkSlot: "thumb",
+					Source:      sdk.SourceSpec{Kind: "on-this-day"},
+				},
+				Suggested: true,
+			},
+		},
 		Importers: []sdk.ImporterSpec{
 			{
 				ID:          ImmichImporterID,

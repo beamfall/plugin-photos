@@ -126,3 +126,33 @@ func TestExifHookRefusesOtherClassesAndDatesVideo(t *testing.T) {
 		t.Fatalf("video result = %+v, want mtime capture_date", result)
 	}
 }
+
+// TestBundleHomeRows verifies the declared HomeRows (ADR-0251 §3.4):
+// up to MaxSuggestedHomeRows suggested rows, valid kinds and sources, and
+// passing ValidateBundle.
+func TestBundleHomeRows(t *testing.T) {
+	b := Bundle()
+	if err := sdk.ValidateBundle(b); err != nil {
+		t.Fatalf("sdk.ValidateBundle: %v", err)
+	}
+	if len(b.HomeRows) == 0 {
+		t.Fatal("Bundle().HomeRows is empty; want at least one home row")
+	}
+	if len(b.HomeRows) > sdk.MaxHomeRows {
+		t.Fatalf("len(HomeRows) = %d, want <= %d", len(b.HomeRows), sdk.MaxHomeRows)
+	}
+	suggested := 0
+	ids := make([]string, 0, len(b.HomeRows))
+	for _, row := range b.HomeRows {
+		if row.Suggested {
+			suggested++
+		}
+		ids = append(ids, row.ID)
+	}
+	if suggested == 0 || suggested > sdk.MaxSuggestedHomeRows {
+		t.Fatalf("suggested home rows = %d, want in [1, %d]", suggested, sdk.MaxSuggestedHomeRows)
+	}
+	if !slices.Contains(ids, "recently-added") || !slices.Contains(ids, "on-this-day") {
+		t.Errorf("HomeRows IDs = %v, want recently-added and on-this-day", ids)
+	}
+}
