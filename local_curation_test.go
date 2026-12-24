@@ -82,6 +82,16 @@ func TestFilenameDatePatterns(t *testing.T) {
 		"Screenshot_20180102-030405.png":          time.Date(2018, 1, 2, 3, 4, 5, 0, time.UTC),
 		"Screenshot 2017-06-07 at 08.09.10.png":   time.Date(2017, 6, 7, 8, 9, 10, 0, time.UTC),
 		"Screenshot from 2016-11-12 13-14-15.png": time.Date(2016, 11, 12, 13, 14, 15, 0, time.UTC),
+		"Screenshot_2024-03-01-15-34-56.png":      time.Date(2024, 3, 1, 15, 34, 56, 0, time.UTC),
+		// A 12-hour clock.
+		"Screenshot 2024-03-01 at 11.34.56 PM.png":         time.Date(2024, 3, 1, 23, 34, 56, 0, time.UTC),
+		"Screenshot 2024-03-01 at 11.34.56\u202fPM.png":    time.Date(2024, 3, 1, 23, 34, 56, 0, time.UTC),
+		"Screenshot 2024-03-01 at 3.34.56\u202fPM (2).png": time.Date(2024, 3, 1, 15, 34, 56, 0, time.UTC),
+		"Screenshot 2024-03-01 at 12.05.10 AM.png":         time.Date(2024, 3, 1, 0, 5, 10, 0, time.UTC),
+		"Screenshot 2024-03-01 at 12.05.10 PM.png":         time.Date(2024, 3, 1, 12, 5, 10, 0, time.UTC),
+		// Not a 12-hour clock.
+		"2024-03-01 10.30.45 Amsterdam.jpg":        time.Date(2024, 3, 1, 10, 30, 45, 0, time.UTC),
+		"Screenshot 2024-03-01 at 15.34.56 PM.png": time.Date(2024, 3, 1, 15, 34, 56, 0, time.UTC),
 	}
 	for name, want := range cases {
 		got, ok := captureTimeFromFilename("/lib/" + name)

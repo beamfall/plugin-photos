@@ -143,7 +143,9 @@ var filenameDatePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)^(?:img|vid|pxl|mvimg|screenshot)?[_-]?(\d{4})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})`),
 	// 2020-02-29 13.14.15, Screenshot 2017-06-07 at 08.09.10,
 	// Screenshot from 2016-11-12 13-14-15
-	regexp.MustCompile(`(?i)^(?:screenshot(?: from)? )?(\d{4})-(\d{2})-(\d{2})(?: at)? (\d{2})[.-](\d{2})[.-](\d{2})`),
+	// macOS writes a 12-hour clock where the region uses one, with a plain or a
+	// narrow no-break space before AM or PM.
+	regexp.MustCompile(`(?i)^(?:screenshot(?:(?: from)? |_))?(\d{4})-(\d{2})-(\d{2})(?: at)?[ -](\d{1,2})[.-](\d{2})[.-](\d{2})(?:[ \x{a0}\x{202f}]?([ap]m)\b)?`),
 	// WhatsApp IMG-20190505-WA0007 (date only)
 	regexp.MustCompile(`(?i)^(?:img|vid)-(\d{4})(\d{2})(\d{2})-wa\d+`),
 }
@@ -160,7 +162,11 @@ func captureTimeFromFilename(path string) (time.Time, bool) {
 		}
 		layout, value := "20060102", m[1]+m[2]+m[3]
 		if len(m) > 4 {
-			layout, value = layout+"150405", value+m[4]+m[5]+m[6]
+			hour := m[4]
+			if len(m) > 7 {
+				hour = hour24(hour, m[7])
+			}
+			layout, value = layout+"150405", value+hour+m[5]+m[6]
 		}
 		t, err := time.ParseInLocation(layout, value, time.UTC)
 		if err != nil || t.Year() < 1900 {
@@ -169,4 +175,21 @@ func captureTimeFromFilename(path string) (time.Time, bool) {
 		return t, true
 	}
 	return time.Time{}, false
+}
+
+// hour24 returns a filename's hour as two digits on the 24-hour clock. marker
+// is "am", "pm" or empty in any case; it is ignored beside an hour that cannot
+// be on a 12-hour clock.
+func hour24(hour, marker string) string {
+	n, err := strconv.Atoi(hour)
+	if err != nil {
+		return hour
+	}
+	if marker != "" && n >= 1 && n <= 12 {
+		n %= 12
+		if strings.EqualFold(marker, "pm") {
+			n += 12
+		}
+	}
+	return fmt.Sprintf("%02d", n)
 }
