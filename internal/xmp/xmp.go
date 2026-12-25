@@ -216,7 +216,7 @@ func keywords(items []item) []string {
 // rating reads an xmp:Rating, which writers emit as an integer or a real.
 func rating(raw string) int {
 	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil || f < 1 || f > 5 {
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 1 || f > 5 {
 		return 0
 	}
 	return int(math.Round(f))
