@@ -300,6 +300,17 @@ func TestImmichStreamRejectsUnavailableOversizedAndCanceledSources(t *testing.T)
 	if _, err := collectImmichStream(NewImmichSource(t.TempDir() + "/missing.json")); err == nil {
 		t.Fatal("missing source returned nil error")
 	}
+	dir := t.TempDir()
+	if f, err := openImmichImport(dir); err == nil {
+		_ = f.Close()
+		t.Fatal("openImmichImport(dir) succeeded, want non-regular file error")
+	}
+	if _, err := NewImmichSource(dir).Items(t.Context()); err == nil { //nolint:staticcheck // deliberate SDK 0.x compatibility assertion
+		t.Fatal("Items(dir) succeeded, want non-regular file error")
+	}
+	if _, err := collectImmichStream(NewImmichSource(dir)); err == nil {
+		t.Fatal("Stream(dir) succeeded, want non-regular file error")
+	}
 
 	oversized := t.TempDir() + "/oversized.json"
 	f, err := os.Create(oversized)

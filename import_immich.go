@@ -33,7 +33,7 @@ func (s immichSource) Items(ctx context.Context) ([]sdk.ForeignItem, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(s.jsonPath)
+	f, err := openImmichImport(s.jsonPath)
 	if err != nil {
 		return nil, err
 	}
@@ -302,16 +302,30 @@ func immichKeyIs(key json.Token, field string) bool {
 }
 
 func openImmichImport(path string) (*os.File, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("immich import: source must be a regular file")
+	}
+	if info.Size() > maxImmichImportBytes {
+		return nil, errImmichImportTooLarge
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	info, err := f.Stat()
+	openedInfo, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
 		return nil, err
 	}
-	if info.Size() > maxImmichImportBytes {
+	if !openedInfo.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errors.New("immich import: source must be a regular file")
+	}
+	if openedInfo.Size() > maxImmichImportBytes {
 		_ = f.Close()
 		return nil, errImmichImportTooLarge
 	}
